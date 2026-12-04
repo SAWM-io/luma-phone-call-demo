@@ -1,32 +1,32 @@
-# Luma · Test d’appel téléphonique avec la mémoire liquide de Basira
+# Luma · Voice memory across phone calls
 
-Luma est une agente vocale de SAWM qui simule un appel téléphonique en français sur Mac. L’expérience teste une question simple : après une coupure, Luma peut-elle reconnaître la voix de la personne qui décroche et reprendre la question restée ouverte ? Le scénario est un suivi de vente autour d’une lampe de bureau fictive à 49 € TTC. Tout l’appel se déroule dans le navigateur.
+Luma is a French-speaking AI sales agent built by SAWM. This macOS browser demo tests what happens when a call drops. On the callback, Basira compares the caller’s voice with the enrolled voiceprint. Once the caller is recognised, Luma can pick up an open question or continue a sales follow-up using Basira Liquid Memory.
 
-## Essayer la reprise après coupure
+## Try two calls
 
-1. Lancez la démo en suivant le [guide d’installation](INSTALLATION.md). Dans le téléphone, cliquez sur **Faire sonner**, donnez votre accord pour l’empreinte vocale et décrochez. Autorisez le microphone du navigateur.
-2. Parlez normalement. Par exemple, dites « Je cherche une lampe pour dessiner le soir. Combien de temps tient la batterie ? ». Au premier appel, Luma cumule environ trois secondes de parole utilisable pour que Basira puisse inscrire la voix. L’interface indique quand l’empreinte est enregistrée.
-3. Cliquez sur **Couper la ligne**, puis décrochez au rappel. Parlez à nouveau. Une fois la voix reconnue, demandez « On en était où ? ». Le résultat attendu est une reprise de votre usage ou de votre question sur l’autonomie.
-4. Pour tester un changement d’interlocuteur, faites décrocher une autre personne avec son accord. Elle peut se présenter et discuter avec Luma. Les détails du premier appel restent réservés au contact reconnu. **Terminer l’appel** met fin à l’essai.
+1. Follow the [Mac setup guide](SETUP.md). Choose **Faire sonner** (ring), agree to voice enrolment, then **Décrocher** (answer). Allow microphone access.
+2. Ask in French about something specific. For example, *« Je dessine le soir. Combien de temps tient la batterie ? »* The demonstration product is a fictional €49 desk lamp. On the first call the app collects about three seconds of usable speech, over one or more turns, and shows when enrolment succeeds.
+3. Choose **Couper la ligne** (drop the call), answer the callback and speak again. When the interface confirms the voice match for this call, ask *« On en était où ? »* (“Where were we?”). Listen for the drawing use case or the battery question.
+4. With their permission, have a second person answer a callback. Luma can speak with that person while keeping the first caller’s conversation private. Choose **Terminer l’appel** to end the session.
 
-Sur un poste neuf, le contact d’exemple s’appelle Camille. Pour utiliser un autre prénom, définissez `SAWM_APPEL_CONTACT` avant le premier lancement. Une ligne déjà inscrite conserve son destinataire. Pour créer un poste d’essai distinct sur le même Mac, indiquez un nouveau dossier dans `SAWM_APPEL_ETAT` avant de démarrer le serveur.
+The default contact on a new line is Camille. Set `SAWM_APPEL_CONTACT` before the first launch to choose a different name. An existing line retains its contact. Set `SAWM_APPEL_ETAT` to a new directory to start a separate test profile.
 
-## Comment Luma retrouve le fil
+## How recognition and recall work
 
-Le poste désigne le contact attendu. Basira compare un extrait de la nouvelle voix à l’empreinte inscrite pour ce contact. Le prénom et le fait de décrocher sur la même ligne ne suffisent pas à ouvrir son historique. Une salutation très courte peut demander quelques mots supplémentaires.
+The simulated line selects the expected contact. Basira verifies a new speech sample against that contact’s voiceprint. Saying the expected name alone never grants access to the contact’s memories. A short greeting can require a few more words.
 
-Après reconnaissance, Luma peut s’appuyer sur les tours précédents et les souvenirs pertinents renvoyés par la mémoire liquide de Basira. DeepSeek Flash formule la réponse en tenant compte de la question du moment. Luma peut reprendre une objection commerciale, vérifier une préférence qui a changé ou respecter un refus. Elle s’interrompt quand l’appelant reprend la parole. Lorsqu’une réponse tarde, elle peut dire « Hmm… » ou « Une seconde… ».
+After recognition, DeepSeek Flash uses the conversation and relevant excerpts retrieved from Basira to respond. The agent can revisit an objection, check whether a preference still holds and respond to a change of mind. Luma yields when the caller starts talking and can briefly acknowledge a pause while a slower answer is being prepared.
 
-## Voix et données de l’essai
+## Speech, memory and deletion
 
-La transcription française utilise Apple Speech sur le Mac et la synthèse vocale utilise Kokoro. Avec l’accord de l’appelant, Basira reçoit les extraits de voix nécessaires à l’inscription et à la comparaison. Basira conserve aussi les échanges écrits du profil. DeepSeek reçoit le texte et le contexte utiles à la réponse. Les clés d’accès se configurent sur la machine qui lance l’essai.
+Apple Speech transcribes French locally and Kokoro synthesises Luma’s voice on the Mac. With the caller’s consent, Basira receives speech samples required for enrolment and verification and stores written interactions for the profile. DeepSeek receives the text and context needed for the response. Credentials are supplied on the machine running the demo.
 
-Le bouton **Supprimer mon empreinte de Basira** retire l’empreinte, efface la copie locale de la conversation et coupe le lien avec les souvenirs. L’historique écrit déjà déposé dans Basira a un cycle de conservation distinct.
+**Supprimer mon empreinte de Basira** removes the voiceprint, clears the local conversation and unlinks the voice from its memories. Written history already stored in Basira has a separate retention lifecycle.
 
-Le dépôt inclut le SDK Python Basira utilisé par la démo, le module d’état affectif partagé avec les expériences de personnages de SAWM, les sources de l’interface et les tests. Le guide d’installation indique comment rejouer les vérifications.
+## Test evidence
 
-## Résultats conservés
+In a synthetic callback, Luma retrieved the caller’s preference for violet watercolours and used it to suggest how to judge the lamp’s colour rendering. The colour was in the retrieved evidence and absent from the callback question and the dialogue history supplied to the model. The recorded run includes separate timings for voice comparison, recall and synthesis. [Version 5 callback record](essais/reprise-apres-coupure-v5.json)
 
-Dans un essai à voix synthétique, Luma a retrouvé au deuxième appel le détail des aquarelles violettes et l’a utilisé pour conseiller un éclairage. Ce détail figurait dans le rappel Basira, tandis que la nouvelle question et l’historique transmis au modèle ne le contenaient pas. Le compte rendu donne les temps mesurés pour la reconnaissance vocale, le rappel du souvenir et la synthèse de la réponse. [Essai de reprise de la version 5](essais/reprise-apres-coupure-v5.json)
+A separate test matched the same synthetic voice speaking two different phrases. After the voiceprint was deleted, the identification returned *unknown*. [Voice enrolment and deletion record](essais/verification-vocale.json)
 
-Un second compte rendu montre la reconnaissance d’une même voix sur deux phrases différentes, puis la réponse « unknown » après la suppression de l’empreinte. [Essai d’inscription et d’oubli](essais/verification-vocale.json)
+The repository includes the Basira Python SDK used for the demo, the affect-state module shared with SAWM’s agent experiments, the browser interface and the test suite. The spoken experience, interface labels and original test records are in French.
