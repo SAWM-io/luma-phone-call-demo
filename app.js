@@ -1,0 +1,677 @@
+'use strict';
+const el = id => document.getElementById(id);
+const device = document.querySelector('.device');
+const voiceStatus=document.createElement('p');
+voiceStatus.id='call-identity';voiceStatus.hidden=true;voiceStatus.setAttribute('role','status');
+el('guide').after(voiceStatus);
+function paintIdentity(){
+  voiceStatus.hidden=!call||!answerReady;
+  if(voiceStatus.hidden){voiceStatus.textContent='';return;}
+  const text=identity==='owner'?'Voix reconnue pour cet appel.':identity==='guest'?'Interlocuteur invité · identité du titulaire non confirmée.':'Reconnaissance en attente · environ 3 secondes de parole utile, en un ou plusieurs tours.';
+  if(voiceStatus.textContent!==text)voiceStatus.textContent=text;
+}
+const controls = {idle:'Faire sonner', preparing:'Préparation…', ringing:'Décrocher', opening:'Connexion…',
+  muted:'Micro coupé',listening:'Micro ouvert', processing:'Luma réfléchit…', speaking:'Luma parle', callback:'Rappel en attente',
+  stopping:'Fin de l’appel', unavailable:'Réessayer'};
+const stateLabel = {idle:'Ligne au repos', preparing:'Ouverture de la ligne', ringing:'Appel entrant', opening:'Décrochage',
+  muted:'Appel décroché · micro coupé',listening:'À votre écoute',
+  processing:'Traitement en cours', speaking:'En conversation', callback:'Ligne coupée', stopping:'Fin de l’appel', unavailable:'Ligne indisponible'};
+const pendingKey = 'sawm-luma-fin-v1';
+let state='idle', seq=0, call=null, info=null, liveSince=0, resume=false;
+let audioCtx=null, stream=null, input=null, node=null, mute=null, take=null, ringTimer=null, ringVoices=[];
+let callbackTimer=null, busy=false, messages=0, purgeConfirm=false, lastGuide='', finishing=null;
+const waiting = new Set();
+const mayForget=()=>!!(info?.can_forget||info?.enrolled);
+const active = stamp=>stamp===seq && call!==null;
+function show(nodes, visible) { nodes.forEach(n=>{el(n).hidden=!visible;}); }
+function paint(next, guide='') {
+  state=next;device.dataset.state=next;document.body.dataset.state=next;lastGuide=guide; el('call-state').textContent=stateLabel[next];
+  el('guide').textContent=guide; el('action-label').textContent=controls[next];
+  el('main-action').disabled= !((next==='ringing'&&(!permissionNeeded||el('consent').checked))||next==='unavailable'||
+    (next==='idle'&&info?.can_start&&!finishing));
+  show(['main-action'],!['muted','listening','processing','speaking'].includes(next));
+  show(['meter'],['listening','speaking','processing'].includes(next));show(['clip'],next==='listening');
+  show(['consent-row'],next==='ringing'&&permissionNeeded);
+  show(['cut'],!!call && ['opening','muted','listening','processing','speaking'].includes(next));
+  show(['end'],!!call||['callback','preparing'].includes(next));
+  el('end').textContent=next==='callback'?'Annuler le rappel':'Terminer l’appel';
+  el('forget').disabled=!((state==='idle'||state==='unavailable')&&!finishing&&mayForget());
+  device.classList.toggle('ringing',next==='ringing');updateClock();paintMedia();paintIdentity();
+}
+function clearJournal(){el('transcript').replaceChildren();messages=0;el('count').textContent='';el('empty').hidden=false;}
+function note(who,text){
+  if(typeof text!=='string'||!text.trim())return;
+  const row=document.createElement('li'),name=document.createElement('b');name.textContent=who;
+  if(who==='Vous')row.className='user';row.append(name,document.createTextNode(text));el('transcript').append(row);
+  el('empty').hidden=true;messages++;el('count').textContent=messages+' '+(messages>1?'messages':'message');
+  el('transcript').scrollTop=el('transcript').scrollHeight;
+}
+function updateClock(){const sec=liveSince?Math.max(0,Math.floor((Date.now()-liveSince)/1000)):0; el('clock').textContent=String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');}
+setInterval(updateClock,1000);
+function errText(e){if(e.name==='NotAllowedError')return 'Autorisez le microphone dans votre navigateur puis réessayez.';
+  if(e.name==='NotFoundError')return 'Branchez ou sélectionnez un microphone, puis réessayez.';
+  return e.message||'Le service local ne répond pas.';}
+async function request(path,body,signal){
+  const opts=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Appel-Local':'1'},body:JSON.stringify(body)};
+  const response=await fetch('/api/'+path,{...opts,signal,credentials:'same-origin',cache:'no-store'});
+  if(!response.ok){let detail;try{detail=await response.json();}catch{}const msg=detail?.error||detail?.detail;
+    const error=new Error(typeof msg==='string'?msg:'Le service local a répondu '+response.status+'.');
+    error.http=response.status;error.code=detail?.code;throw error;}
+  return response;
+}
+async function api(path,body,standalone=false){
+  const controller=new AbortController();if(!standalone)waiting.add(controller);
+  const timer=setTimeout(()=>controller.abort(),path==='turn'||path==='voice'?90000:12000);
+  try{const response=await request(path,body,controller.signal);return await response.json();}finally{clearTimeout(timer);waiting.delete(controller);}
+}
+function forgetLabel(){return info?.migration?'Supprimer mon empreinte de ce Mac':'Supprimer mon empreinte de Basira';}
+function privacyCopy(migration=info?.migration===true){
+  const usage='Basira conserve le texte échangé. DeepSeek Flash reçoit le texte du tour et, après reconnaissance, les souvenirs pertinents.';
+  const intro=migration?'Votre empreinte actuelle est sur ce Mac. Avec votre accord, un nouvel extrait reconnu sur ce Mac permet d’inscrire votre voix auprès de la même mémoire Basira. L’ancienne empreinte locale est ensuite supprimée.':'Avec votre accord, Basira conserve votre empreinte vocale et compare de courts extraits lors des rappels.';
+  el('voice-data').textContent=intro+' '+usage;
+  const agree=migration?'J’autorise l’utilisation de mon microphone et le transfert de ma reconnaissance vocale vers la même mémoire Basira. Un nouvel extrait reconnu sur ce Mac est envoyé à Basira pour y inscrire mon empreinte. Mon ancienne empreinte locale sera supprimée.':'J’autorise l’utilisation de mon microphone et l’envoi de courts extraits de ma voix à Basira pour créer mon empreinte et me reconnaître lors des rappels.';
+  el('consent-copy').textContent=agree+' Je peux supprimer mon empreinte de Basira. '+usage;
+  el('forget-info').textContent=(migration?'Confirmez pour supprimer l’empreinte de ce Mac. Si une inscription est déjà engagée chez Basira, elle sera également retirée. ':'Confirmez pour supprimer votre empreinte de Basira. ')+'La copie locale de la conversation sera effacée. Le lien avec les souvenirs est coupé. Leur historique demeure dans Basira.';
+  if(!purgeConfirm)el('forget').textContent=forgetLabel();
+}
+async function refresh(){
+  try{info=await api('status',undefined,true);privacyCopy();
+    el('model').textContent=(info.modele?.ok?'Prêt':'Indisponible')+(info.modele?.modele?' · '+info.modele.modele:'');
+    el('memory').textContent=info.memoire?.ok?'Prête':'Indisponible'; el('memory').title=info.memoire?.detail||'';
+    el('model').title=info.modele?.detail||''; el('identity').textContent=info.migration?'Sur ce Mac · transfert à confirmer':info.enrolled?'Enregistrée chez Basira':(info.can_forget?'Enregistrement à reprendre':'Aucune');
+    el('system').classList.toggle('ready',!!info.can_start);el('system-label').textContent=info.can_start?'Services prêts':'Services à vérifier';
+    if(state==='idle'||state==='unavailable')paint(info.can_start?'idle':'unavailable',info.can_start?'Faites sonner la ligne pour recevoir l’appel de Luma.':'Ouvrez les détails des services pour vérifier leur disponibilité.');
+    return info;
+  }catch{info=null;el('system').classList.remove('ready');el('system-label').textContent='Hors connexion';
+    if(state==='idle'||state==='unavailable')paint('unavailable','Le serveur local ne répond pas.');return null;}
+}
+function unlock(){
+  const AudioCtor=window.AudioContext||window.webkitAudioContext;
+  if(!AudioCtor)throw new Error('Ce navigateur ne prend pas en charge l’audio local.');
+  if(!audioCtx||audioCtx.state==='closed'){
+    audioCtx=new AudioCtor();outputBus=audioCtx.createGain();outputBus.connect(audioCtx.destination);
+    audioCtx.addEventListener('statechange',()=>{if(answerReady){soundBlocked=audioCtx.state!=='running';paintMedia();if(!soundBlocked)deliverGreeting();}});
+  }
+  return audioCtx.resume().then(()=>audioCtx.state==='running',()=>false);
+}
+function chirp(){
+  if(!audioCtx||audioCtx.state!=='running')return;
+  for(const offset of [0,.27])for(const hz of [440,554]){
+    const osc=audioCtx.createOscillator(),gain=audioCtx.createGain(),t=audioCtx.currentTime+offset;
+    osc.type='sine';osc.frequency.value=hz;gain.gain.setValueAtTime(0.0001,t);gain.gain.exponentialRampToValueAtTime(.041,t+.025);
+    gain.gain.exponentialRampToValueAtTime(.0001,t+.18);osc.connect(gain);gain.connect(outputBus);
+    osc.start(t);osc.stop(t+.2);ringVoices.push(osc);osc.onended=()=>{ringVoices=ringVoices.filter(x=>x!==osc);osc.disconnect();gain.disconnect();};
+  }
+}
+function startRing(){stopRing();chirp();ringTimer=setInterval(chirp,1850);}
+function stopRing(){clearInterval(ringTimer);ringTimer=null;for(const o of ringVoices){try{o.stop();}catch{}}ringVoices=[];}
+let generation=0, work=null, speaker=null, outputBus=null, mix=null, echo=null, permissionNeeded=false;
+let answerReady=false, answering=false, silenceTimer=null, contactName='', identity='pending';
+function current(stamp,version){return active(stamp)&&version===generation;}
+function stopSpeech(){
+  if(!speaker)return;
+  const s=speaker;speaker=null;s.ctl.abort();
+  for(const node of s.sources){try{node.stop();}catch{}node.disconnect();}
+  s.finish?.();
+}
+const heardWaits=[];
+async function finishWaitingVoice(){
+  const s=speaker;if(!s?.waiting)return;
+  if(!s.source){stopSpeech();return;}
+  const now=audioCtx.currentTime;
+  s.level.gain.cancelScheduledValues(now);s.level.gain.setValueAtTime(s.level.gain.value,now);
+  s.level.gain.linearRampToValueAtTime(0,now+.045);
+  try{s.source.stop(now+.045);}catch{}
+  // Une suspension de l’AudioContext ne doit pas retarder la vraie réponse.
+  let timer;
+  await Promise.race([s.done,new Promise(resolve=>{timer=setTimeout(resolve,70);})]);
+  clearTimeout(timer);if(speaker===s)stopSpeech();
+}
+function speechParts(text){
+  if(text.length<80||!Intl.Segmenter)return [text];
+  const sentences=new Intl.Segmenter('fr',{granularity:'sentence'});
+  for(const part of sentences.segment(text)){
+    let end=part.index+part.segment.length;
+    // ICU sépare parfois un guillemet français de sa ponctuation par une espace insécable.
+    const closers=text.slice(end).match(/^[\s»”’"')\]]+/u);
+    if(closers)end+=closers[0].length;
+    const head=text.slice(0,end).trimEnd(),tail=text.slice(end).trimStart();
+    if(!tail||!/[.!?…][\s»”’"')\]]*$/u.test(head))continue;
+    if(/(?:^|[^\p{L}])(?:m|mm|mme|mmes|mlle|mlles|dr|dre|pr|st|ste|n°|p\.\s*ex|[A-ZÀ-ÖØ-Þ])\.$/iu.test(head))continue;
+    if(head.lastIndexOf('«')>head.lastIndexOf('»')||/^\p{Ll}/u.test(tail))continue;
+    return [head,tail];
+  }
+  return [text];
+}
+async function voiceBuffer(text,ton,signal){
+  // Une panne passagère de la voix locale ne rejoue pas le début d’une phrase déjà entendue.
+  for(let attempt=0; ;attempt++){
+    try{
+      const response=await request('say',{text,ton},signal);
+      return await audioCtx.decodeAudioData(await response.arrayBuffer());
+    }catch(e){
+      if(signal.aborted||attempt||e.http<500)throw e;
+    }
+  }
+}
+function queueVoice(s,buffer,earliest){
+  const source=audioCtx.createBufferSource();
+  source.buffer=buffer;s.sources.add(source);s.source=source;
+  if(s.waiting){s.level=audioCtx.createGain();source.connect(s.level).connect(outputBus);}
+  else source.connect(outputBus);
+  const finished=new Promise(resolve=>{
+    source.onended=()=>{s.sources.delete(source);source.disconnect();resolve();};
+  });
+  const when=Math.max(audioCtx.currentTime,earliest);source.start(when);
+  return {end:when+buffer.duration,finished};
+}
+async function say(text,stamp,version,ton='chaleureux',isWait=false){
+  if(!text||!current(stamp,version))return;
+  stopSpeech();
+  const s={ctl:new AbortController(),source:null,sources:new Set(),finish:null,level:null,waiting:isWait};speaker=s;
+  s.done=new Promise(resolve=>{s.finish=resolve;});
+  const style=typeof ton==='string'&&ton.trim()?ton:'chaleureux';
+  const parts=isWait?[text]:speechParts(text);
+  const live=()=>speaker===s&&current(stamp,version);
+  const timer=setTimeout(()=>s.ctl.abort(),25000);
+  let clip;
+  try{
+    const first=await voiceBuffer(parts[0],style,s.ctl.signal);
+    if(!live())return;
+    clip=queueVoice(s,first,0);
+    if(isWait){heardWaits.push(text.toLocaleLowerCase('fr'));if(heardWaits.length>2)heardWaits.shift();}
+    if(parts.length===2){
+      const tail=await voiceBuffer(parts[1],style,s.ctl.signal);
+      if(!live())return;
+      clip=queueVoice(s,tail,clip.end);
+    }
+  }catch{
+    if(live()&&!isWait)note('Ligne',clip?'La fin de la réponse n’a pas pu être lue.':'La lecture audio a échoué. La réponse est affichée.');
+  }
+  finally{
+    clearTimeout(timer);
+    if(clip&&live())await Promise.race([clip.finished,s.done]);
+    s.finish();s.level?.disconnect();if(speaker===s)speaker=null;
+  }
+}
+async function speakLine(text,stamp,version,ton='chaleureux'){
+  if(!text||!current(stamp,version))return;
+  paint('speaking','Vous pouvez prendre la parole.');note('Luma',text);await say(text,stamp,version,ton);
+}
+function releaseMic(){
+  if(take?.ducked)setDuck(take,false);
+  take=null;
+  if(node){if(node.port)node.port.onmessage=null;else node.onaudioprocess=null;node.disconnect();node=null;}
+  if(input){input.disconnect();input=null;}
+  if(mix){try{outputBus.disconnect(mix);}catch{}mix.disconnect();mix=null;}
+  if(mute){mute.disconnect();mute=null;}
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
+  echo=null;
+}
+// Référence numérique du haut-parleur et microphone échantillonnés dans le même quantum.
+// La recherche de retard traite le résidu qui subsiste après l’AEC du périphérique.
+class EchoGuard{
+  constructor(rate){
+    this.step=Math.max(1,Math.round(rate/3500));this.lag=Math.ceil(rate*.55/this.step);
+    this.ref=new Float32Array(Math.ceil(rate*.62)+1024);
+    this.pos=0;this.tail=0;this.paths=[];
+  }
+  clean(mic,ref){
+    const n=mic.length, size=this.ref.length,k=this.step, start=this.pos;
+    let far=0,energy=0;
+    for(let i=0;i<n;i++){const f=ref[i]||0;this.ref[(start+i)%size]=f;far+=f*f;energy+=mic[i]*mic[i];}
+    this.pos+=n;this.tail=far>1e-7?size:Math.max(0,this.tail-n);
+    if(!this.tail||energy<1e-8)return mic;
+    const count=Math.floor(n/k),history=new Float32Array(this.lag+count);
+    for(let i=0;i<history.length;i++){
+      const at=start+(i-this.lag)*k;
+      for(let j=0;j<k;j++)if(at+j>=0)history[i]+=this.ref[(at+j)%size];
+    }
+    const direct=this.subtract(mic,energy,history,start,.12);
+    if(!direct)return mic;
+    if(direct.remaining<energy*(direct.trusted?0.48:0.3))return new Float32Array(n);
+    if(direct.remaining>energy*.81)return direct.samples;
+    // Une paroi ajoute souvent une seconde copie retardée de la même source.
+    const reflected=this.subtract(direct.samples,direct.remaining,history,start,.48);
+    if(reflected&&reflected.remaining<energy*(direct.trusted||reflected.trusted?0.48:0.3))return new Float32Array(n);
+    return reflected?.samples||direct.samples;
+  }
+  subtract(mic,energy,history,start,minimum){
+    const n=mic.length,size=this.ref.length,k=this.step,count=Math.floor(n/k),near=new Float32Array(count);
+    for(let i=0;i<count;i++)for(let j=0;j<k;j++)near[i]+=mic[i*k+j];
+    let best=0,coarse=0;
+    for(let delay=0;delay<=this.lag;delay++){
+      let ab=0,bb=0;const offset=this.lag-delay;
+      for(let i=0;i<count;i++){const b=history[offset+i];ab+=near[i]*b;bb+=b*b;}
+      const score=ab*ab/(bb+1e-10);if(score>best){best=score;coarse=delay*k;}
+    }
+    let gain=0,d=0,weight=0;
+    // Le trajet physique reste stable entre blocs, même pendant les consonnes.
+    const candidates=new Set();
+    for(let i=-k;i<=k;i++)if(coarse+i>=0)candidates.add(coarse+i);
+    for(const path of this.paths)for(let i=-2;i<=2;i++)if(path.delay+i>=0)candidates.add(path.delay+i);
+    for(const delay of candidates){
+      let ab=0,bb=0;
+      for(let i=0;i<n;i++){const index=start+i-delay;const v=index<0?0:this.ref[index%size];ab+=mic[i]*v;bb+=v*v;}
+      const score=ab*ab/(bb+1e-10);if(score>weight){weight=score;d=delay;gain=ab/(bb+1e-10);}
+    }
+    if(weight<energy*minimum||Math.abs(gain)>3)return null;
+    let path=this.paths.find(p=>Math.abs(p.delay-d)<=2);
+    const trusted=!!path&&path.score>=2&&Math.abs(path.gain-gain)<=Math.max(.14,Math.abs(path.gain)*.65);
+    if(weight>energy*.52){
+      if(!path){path={delay:d,score:0,gain};this.paths.push(path);}
+      for(const other of this.paths)other.score*=.98;
+      path.delay=d;path.gain=.85*path.gain+.15*gain;path.score=Math.min(18,path.score+1);
+      this.paths.sort((a,b)=>b.score-a.score);this.paths.length=Math.min(6,this.paths.length);
+    }
+    const out=new Float32Array(n);
+    if(weight>energy*.93)return {samples:out,remaining:0,trusted};
+    for(let i=0;i<n;i++){const index=start+i-d;out[i]=mic[i]-gain*(index<0?0:this.ref[index%size]);}
+    return {samples:out,remaining:Math.max(0,energy-weight),trusted};
+  }
+}
+let micStage='idle',micMessage='',micAttempt=null,permissionPrompt=null,micTimer=null;
+let soundAttempt=0,soundBlocked=false,queuedGreeting=null;
+function paintMedia(){
+  const live=!!call&&answerReady,blocked=live&&soundBlocked&&audioCtx?.state!=='running';
+  const microphone=live&&['blocked','stalled','muted'].includes(micStage);
+  const message=[];
+  if(blocked)message.push('Le son de cet onglet est suspendu. Appuyez sur Activer le son.');
+  if(live&&micMessage)message.push(micMessage);
+  el('media-status').textContent=message.join(' ');
+  el('media-status').hidden=!message.length;
+  el('mic-action').hidden=!microphone;
+  el('audio-action').hidden=!blocked;
+}
+function dropInput(){
+  take=null;
+  if(input){input.disconnect();input=null;}
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
+}
+function clearPickup(){
+  micAttempt=null;clearTimeout(micTimer);micStage='idle';micMessage='';
+  soundAttempt++;soundBlocked=false;queuedGreeting=null;paintMedia();
+}
+function refreshSound(stamp){
+  const attempt=++soundAttempt;soundBlocked=false;
+  const update=()=>{
+    if(attempt!==soundAttempt||!active(stamp))return;
+    soundBlocked=audioCtx?.state!=='running';paintMedia();
+    if(!soundBlocked)deliverGreeting();
+  };
+  const timer=setTimeout(update,1400);
+  try{unlock().then(()=>{clearTimeout(timer);update();});}
+  catch{clearTimeout(timer);soundBlocked=true;paintMedia();}
+}
+function activateMic(stamp){
+  if(!active(stamp)||micStage==='ready')return;
+  if(micAttempt){
+    if(micStage==='stalled'){micMessage='La demande est toujours ouverte. Autorisez le microphone dans les réglages du site.';paintMedia();}
+    return;
+  }
+  const attempt={stamp};micAttempt=attempt;micStage='pending';micMessage='En attente de l’autorisation du microphone.';paintMedia();
+  const valid=()=>active(stamp)&&micAttempt===attempt;
+  clearTimeout(micTimer);
+  micTimer=setTimeout(()=>{
+    if(valid()){micStage='stalled';micMessage='Micro en attente. Vérifiez la demande d’autorisation de cet onglet.';paintMedia();}
+  },4000);
+  getMic(stamp,attempt).then(got=>{
+    if(!got||!valid())return;
+    const track=got.getAudioTracks()[0];
+    const sync=()=>{
+      if(!active(stamp)||got!==stream)return;
+      micStage=track.readyState!=='live'?'blocked':track.muted?'muted':'ready';
+      micMessage=micStage==='ready'?'':'Le microphone est silencieux ou indisponible. Vérifiez le périphérique puis appuyez sur Activer le micro.';
+      if(micStage==='ready'){arm(stamp);if(answerReady&&state==='muted')listen(stamp);}
+      else if(answerReady&&state==='listening')listen(stamp);
+      paintMedia();
+    };
+    for(const name of ['mute','unmute','ended'])track.addEventListener(name,sync);
+    sync();
+  },e=>{
+    if(!valid())return;
+    micStage='blocked';
+    micMessage=e.name==='NotAllowedError'?'Micro bloqué. Vérifiez l’accès de ce site et l’autorisation Microphone de l’application dans les réglages du Mac.':errText(e);
+    if(e.name==='NotAllowedError'&&navigator.permissions?.query){
+      const initial=micMessage;
+      navigator.permissions.query({name:'microphone'}).then(p=>{
+        if(p.state==='granted'&&active(stamp)&&micStage==='blocked'&&micMessage===initial){
+          micMessage='Le site autorise déjà le micro. Vérifiez l’autorisation Microphone de l’application dans les réglages du Mac.';paintMedia();
+        }
+      }).catch(()=>{});
+    }
+    if(answerReady&&state==='listening')listen(stamp);
+    paintMedia();
+  }).finally(()=>{if(valid()){clearTimeout(micTimer);micAttempt=null;}});
+}
+async function getMic(stamp,attempt){
+  if(!navigator.mediaDevices?.getUserMedia)throw new Error('Ouvrez la page sur localhost ou HTTPS pour autoriser le microphone.');
+  // Un prompt natif peut rester ouvert après raccrochage. Seul le dernier
+  // geste autorisé peut prendre le flux, même si le navigateur répond tard.
+  let prompt=permissionPrompt;
+  if(!prompt){
+    prompt={owner:null};
+    prompt.promise=navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:false}})
+      .finally(()=>{if(permissionPrompt===prompt)permissionPrompt=null;});
+    permissionPrompt=prompt;
+  }
+  prompt.owner=attempt;
+  const got=await prompt.promise;
+  if(prompt.owner!==attempt)return null;
+  const valid=()=>active(stamp)&&micAttempt===attempt;
+  if(!valid()){got.getTracks().forEach(t=>t.stop());return null;}
+  try{
+    await prepareAudio(stamp);
+    if(!valid()){got.getTracks().forEach(t=>t.stop());return null;}
+    if(got.getAudioTracks()[0]?.readyState!=='live')throw new Error('Aucun microphone actif. Vérifiez le périphérique puis réessayez.');
+    dropInput();
+    const src=audioCtx.createMediaStreamSource(got);
+    stream=got;input=src;src.connect(mix,0,0);return got;
+  }catch(e){got.getTracks().forEach(t=>t.stop());throw e;}
+}
+async function prepareAudio(stamp){
+  if(node)return;
+  const zero=audioCtx.createGain();zero.gain.value=0;
+  const merge=audioCtx.createChannelMerger(2);let processor;
+  try{
+    if(!audioCtx.audioWorklet)throw new Error();
+    if(!getMic.registered){
+      const body=`class Capture extends AudioWorkletProcessor{
+        constructor(){super();this.m=new Float32Array(512);this.r=new Float32Array(512);this.i=0;}
+        process(inputs){const channels=inputs[0],m=channels[0],r=channels[1];if(!m)return true;
+          for(let j=0;j<m.length;j++){this.m[this.i]=m[j];this.r[this.i++]=r?r[j]:0;
+            if(this.i===512){this.port.postMessage([this.m,this.r],[this.m.buffer,this.r.buffer]);this.m=new Float32Array(512);this.r=new Float32Array(512);this.i=0;}}
+          return true;}}registerProcessor('luma-duplex',Capture);`;
+      const url=URL.createObjectURL(new Blob([body],{type:'text/javascript'}));
+      try{await audioCtx.audioWorklet.addModule(url);getMic.registered=true;}finally{URL.revokeObjectURL(url);}
+    }
+    processor=new AudioWorkletNode(audioCtx,'luma-duplex',{channelCount:2,channelCountMode:'explicit',channelInterpretation:'discrete'});
+    processor.port.onmessage=e=>onSound(e.data[0],e.data[1]);
+  }catch{
+    processor=audioCtx.createScriptProcessor(1024,2,1);
+    processor.onaudioprocess=e=>onSound(new Float32Array(e.inputBuffer.getChannelData(0)),new Float32Array(e.inputBuffer.getChannelData(1)));
+  }
+  if(!active(stamp)){processor.disconnect();return;}
+  node=processor;mute=zero;mix=merge;echo=new EchoGuard(audioCtx.sampleRate);
+  outputBus.connect(merge,0,1);merge.connect(node);node.connect(zero);zero.connect(audioCtx.destination);
+}
+function arm(stamp){
+  if(!stream?.active||!active(stamp))return;
+  if(take?.ducked)setDuck(take,false);
+  take={stamp,rate:audioCtx.sampleRate,pre:[],chunks:[],n:0,voice:0,sil:0,longestPause:0,noise:.0018,onset:0,onsetGap:0,started:false,confirmed:false,ducked:false,shapeVotes:0,draw:0,interruption:false};
+}
+function listen(stamp,message){
+  if(!active(stamp))return;
+  if(!stream?.active||!node||micStage!=='ready'){paint('muted','Vous pouvez écouter Luma. Activez le microphone pour lui répondre.');return;}
+  if(!take)arm(stamp);
+  paint('listening',message||'Je vous écoute.');
+}
+function interrupt(t){
+  clearTimeout(silenceTimer);silenceTimer=null;
+  const interrupted=!!(work||speaker||state==='speaking');
+  if(interrupted){
+    t.interruption=true;generation++;
+    const old=work;work=null;stopSpeech();
+    if(old){old.ctl.abort();api('interrupt',{call_id:call,turn_id:old.id},true).catch(()=>{});}
+  }
+  if(answerReady)paint('listening','Je vous entends.');
+}
+function onSound(mic,ref){
+  if(!echo)return;
+  const chunk=echo.clean(mic,ref);
+  const t=take;if(!t||!active(t.stamp))return;
+  let power=0;for(const v of chunk)power+=v*v;
+  const rms=Math.sqrt(power/chunk.length),dt=chunk.length/t.rate;
+  const level=Math.min(1,rms*15),now=performance.now();
+  if(now-t.draw>65){t.draw=now;[...el('meter').children].forEach((b,i)=>{b.style.transform='scaleY('+(.25+level*(1.3+Math.sin(i*1.9+now/130)*.65))+')';});}
+  const voiced=rms>Math.max(.006,Math.min(.026,t.noise*2.9));
+  if(!t.started){
+    if(voiced){t.onset+=dt;t.onsetGap=0;}else{
+      t.noise=t.noise*.98+rms*.02;t.onsetGap=(t.onsetGap||0)+dt;
+      if(t.onsetGap>0.022){t.onset=0;t.firstPitch=null;t.shapeVotes=0;}
+    }
+    t.pre.push(chunk);if(t.pre.length>Math.ceil(.27/dt))t.pre.shift();
+    if(voiced&&t.onset>.025)observeSpeech(t,chunk,dt);
+    if(t.onset<.065)return;
+    t.started=true;t.chunks=t.pre;t.pre=[];t.n=t.chunks.reduce((sum,c)=>sum+c.length,0);t.voice=t.onset;
+  }else{
+    t.chunks.push(chunk);t.n+=chunk.length;
+    if(voiced){
+      if(t.confirmed&&t.sil>=.12)t.longestPause=Math.max(t.longestPause,t.sil);
+      t.voice+=dt;t.sil=0;if(!t.confirmed)observeSpeech(t,chunk,dt);
+    }else t.sil+=dt;
+  }
+  if(!t.confirmed){
+    const audible=!!speaker?.source;
+    if(audible&&t.shapeVotes>=.025&&!t.ducked)setDuck(t,true);
+    const required=(work&&!audible)?0.20:0.135;
+    if(t.voice>=required&&t.shapeVotes>=.025){
+      t.confirmed=true;setDuck(t,false);interrupt(t);
+    }else if(t.sil>=.09||t.n/t.rate>=18){
+      arm(t.stamp);return;
+    }
+  }
+  // Un début bref peut précéder la suite d'une phrase. Quand la parole est
+  // installée, conserver une marge au-delà des pauses déjà observées du tour.
+  const endPause=t.voice<.42?0.54:Math.max(.43,Math.min(.60,t.longestPause+.15));
+  if(t.confirmed&&answerReady&&(t.n/t.rate>=18||t.sil>=endPause))finishClip();
+}
+function setDuck(t,enabled){
+  if(!!t.ducked===enabled)return;
+  t.ducked=enabled;
+  const gain=outputBus.gain,now=audioCtx.currentTime;
+  gain.cancelScheduledValues(now);gain.setValueAtTime(gain.value,now);
+  gain.linearRampToValueAtTime(enabled?0.20:1,now+.018);
+}
+function observeSpeech(t,chunk,dt){
+  // Un ventilateur tonal vérifie y[n]+y[n-2k] = a*y[n-k]. Une voyelle
+  // harmonique ou un changement de hauteur cesse de vérifier ce modèle.
+  const k=8;let mid=0,pair=0,both=0;
+  for(let i=2*k;i<chunk.length;i++){
+    const y=chunk[i-k],z=chunk[i]+chunk[i-2*k];
+    mid+=y*y;pair+=z*z;both+=y*z;
+  }
+  if(mid<1e-8)return;
+  const a=both/mid,pitch=Math.acos(Math.max(-1,Math.min(1,a/2)))*t.rate/(2*Math.PI*k);
+  t.firstPitch??=pitch;
+  const changed=Math.abs(pitch-t.firstPitch)>Math.max(75,.23*t.firstPitch);
+  if(changed||(pair-both*a)/mid>.002)t.shapeVotes+=dt;
+}
+function pcm64(t){
+  const raw=new Float32Array(t.n);let index=0;for(const part of t.chunks){raw.set(part,index);index+=part.length;}
+  const ratio=t.rate/16000,n=Math.floor(raw.length/ratio),bytes=new Uint8Array(n*2),view=new DataView(bytes.buffer);
+  for(let i=0;i<n;i++){
+    const lo=Math.floor(i*ratio),hi=Math.min(raw.length,Math.max(lo+1,Math.floor((i+1)*ratio)));
+    let sum=0;for(let k=lo;k<hi;k++)sum+=raw[k];const x=Math.max(-1,Math.min(1,sum/(hi-lo)));
+    view.setInt16(2*i,Math.round(x*(x<0?32768:32767)),true);
+  }
+  let str='';for(let i=0;i<bytes.length;i+=8192)str+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(str);
+}
+async function finishClip(){
+  const t=take;if(!t||!answerReady)return;
+  if(!t.confirmed){el('guide').textContent='À vous, je vous écoute.';return;}
+  const stamp=t.stamp,id=call,version=++generation;
+  const job={id:crypto.randomUUID(),ctl:new AbortController()};work=job;
+  const body={call_id:id,audio:pcm64(t),turn_id:job.id,interruption:t.interruption};
+  arm(stamp);paint('processing','Luma prépare sa réponse…');
+  let polling=false,said=false,phase='',since=0,lastPoll=performance.now();
+  const poll=async()=>{
+    if(work!==job||polling||said)return;polling=true;
+    try{
+      const p=await api('progress?call_id='+encodeURIComponent(id));
+      if(work!==job||!current(stamp,version)||p.turn_id!==job.id)return;
+      const now=performance.now();
+      if(phase!==p.phase){
+        phase=p.phase;since=Math.max(now-100,lastPoll);
+        const guide=phase==='identification'?'Vérification de votre voix…':phase==='inscription'?'Inscription de votre voix…':'Luma prépare sa réponse…';
+        if(el('guide').textContent!==guide)el('guide').textContent=guide;
+      }
+      lastPoll=now;
+      const delay=phase==='rappel_memoire'?680:phase==='reponse'?900:['inscription','identification'].includes(phase)?1500:Infinity;
+      const text=typeof p.attente?.texte==='string'?p.attente.texte.trim():'';
+      if(!text||now-since<delay||heardWaits.includes(text.toLocaleLowerCase('fr')))return;
+      said=true;void say(text,stamp,version,p.attente.ton,true);
+    }catch{}finally{polling=false;}
+  };
+  const timer=setInterval(poll,100),timeout=setTimeout(()=>job.ctl.abort(),90000);waiting.add(job.ctl);
+  try{
+    const response=await request('dialogue',body,job.ctl.signal);
+    const r=await response.json();
+    if(work!==job||!current(stamp,version))return;
+    work=null;clearInterval(timer);await finishWaitingVoice();
+    if(!current(stamp,version))return;
+    if(identity==='owner'&&r.identity!=='owner'){
+      clearJournal();el('last-recall').textContent='Aucun';
+    }
+    identity=['owner','guest'].includes(r.identity)?r.identity:'pending';paintIdentity();
+    if(r.enrolled_now===true){el('identity').textContent='Enregistrée chez Basira';if(info)info.migration=false;privacyCopy(false);}
+    if(identity==='owner'&&Number.isFinite(r.recall_ms))el('last-recall').textContent=Math.round(r.recall_ms)+' ms';
+    if(typeof r.heard==='string')note('Vous',r.heard);
+    if(typeof r.say==='string')await speakLine(r.say,stamp,version,r.ton);
+    if(current(stamp,version))listen(stamp);
+  }catch(e){
+    if(current(stamp,version)){
+      if(speaker?.waiting)stopSpeech();
+      if(!navigator.onLine){disconnect(true);return;}
+      const detail='La réponse n’a pas abouti. '+errText(e);
+      if(e.code==='generation_indisponible'){
+        clearInterval(timer);work=null;
+        note('Ligne',detail);
+        await speakLine('Je n’ai pas pu répondre. Vous pouvez reprendre ?',stamp,version,'pose');
+      }
+      if(current(stamp,version))listen(stamp,detail);
+    }
+  }finally{clearTimeout(timeout);clearInterval(timer);waiting.delete(job.ctl);if(work===job)work=null;}
+}
+function loadPending(){try{const p=JSON.parse(localStorage.getItem(pendingKey));return p&&typeof p.id==='string'&&typeof p.callback==='boolean'?p:null;}catch{return null;}}
+function savePending(p){try{if(p)localStorage.setItem(pendingKey,JSON.stringify(p));else localStorage.removeItem(pendingKey);}catch{}}
+let pending=loadPending(), oldId=pending?.id||null;
+function cancelMedia(){clearPickup();clearTimeout(silenceTimer);silenceTimer=null;generation++;work=null;answerReady=false;answering=false;stopRing();stopSpeech();releaseMic();for(const ctl of waiting)ctl.abort();waiting.clear();clearTimeout(callbackTimer);callbackTimer=null;liveSince=0;}
+function closeUtterances(){heardWaits.length=0;identity='pending';clearJournal();el('last-recall').textContent='Aucun';el('consent').checked=false;purgeConfirm=false;el('forget-info').hidden=true;el('forget-cancel').hidden=true;el('forget').textContent=forgetLabel();}
+async function begin(wasCallback=false){
+  if(busy||finishing||(!wasCallback&&state!=='idle')||(wasCallback&&state!=='callback'))return;
+  const stamp=++seq;busy=true;call=null;cancelMedia();closeUtterances();paint('preparing',wasCallback?'Luma rappelle sur votre ligne locale…':'Ouverture de la ligne locale…');
+  try{
+    const r=await api('start',{},true);
+    if(typeof r.call_id!=='string'||!r.call_id)throw new Error('Identifiant d’appel manquant.');
+    if(stamp!==seq){await api('hangup',{call_id:r.call_id,callback:false},true).catch(()=>{pending={id:r.call_id,callback:false};savePending(pending);});return;}
+    call=r.call_id;oldId=call;resume=wasCallback||r.reprise===true;permissionNeeded=(r.needs_consent??info?.needs_consent??true)!==false;contactName=typeof r.contact_name==='string'?r.contact_name.trim().slice(0,60):'';
+    // Un rechargement imprévu offre une reprise seulement sur un nouveau geste.
+    privacyCopy(r.migration===true);pending=null;savePending({id:call,callback:true});
+    // Alimenter la référence de la sonnerie avant le décroché, sans ouvrir le micro.
+    await prepareAudio(stamp);if(!active(stamp))return;
+    paint('ringing',resume?'Luma vous rappelle. Vos échanges précédents sont accessibles après reconnaissance de votre voix.':'Un appel de Luma arrive sur cette page.');
+    startRing();
+  }catch(e){if(stamp===seq){if(wasCallback){paint('callback','Impossible de rétablir la ligne. Vous pouvez réessayer ou annuler le rappel.');
+      el('action-label').textContent='Réessayer le rappel';el('main-action').disabled=false;}
+      else paint('unavailable',errText(e));}}
+  finally{busy=false;}
+}
+async function answer(){
+  if(state!=='ringing'||answering||permissionNeeded&&!el('consent').checked)return;
+  const stamp=seq,id=call,agree=permissionNeeded&&el('consent').checked;
+  answering=true;stopRing();paint('opening','Décrochage…');
+  // Ces trois opérations commencent dans le geste réel. Le droit d'écouter
+  // l'appel est indépendant de l'autorisation accordée au microphone.
+  refreshSound(stamp);activateMic(stamp);
+  try{
+    const r=await api('answer',{call_id:id,consent:agree});if(!active(stamp))return;
+    if(r.ok!==true)throw new Error('Le correspondant ne peut pas décrocher.');
+    answerReady=true;liveSince=Date.now();queuedGreeting={stamp,r};listen(stamp);paintMedia();deliverGreeting();
+  }catch(e){
+    if(active(stamp)){clearPickup();dropInput();if(!navigator.onLine)disconnect(true);else{paint('ringing',errText(e));startRing();}}
+  }finally{if(active(stamp))answering=false;}
+}
+async function deliverGreeting(){
+  if(!queuedGreeting||audioCtx?.state!=='running')return;
+  const {stamp,r}=queuedGreeting;queuedGreeting=null;
+  if(!active(stamp)||!answerReady||take?.confirmed)return;
+  const version=generation;
+  if(typeof r.say==='string'&&r.say.trim())await speakLine(r.say,stamp,version,r.ton);
+  else if(resume&&!work){
+    const hello=async()=>{
+      if(!current(stamp,version)||take?.confirmed||work||!['listening','muted'].includes(state))return;
+      if(take?.started||take?.onset){silenceTimer=setTimeout(hello,140);return;}
+      await speakLine('Allô ?',stamp,version);
+      if(current(stamp,version))listen(stamp);
+    };
+    silenceTimer=setTimeout(hello,micStage==='ready'?720:380);
+  }
+  if(current(stamp,version))listen(stamp);
+}
+async function settlePending(stamp){
+  const action=pending;if(!action)return true;
+  try{await api('hangup',{call_id:action.id,callback:action.callback},true);}
+  catch(e){if(e.http!==409)return false;}
+  if(stamp!==seq||pending!==action)return false;
+  pending=null;savePending(null);return true;
+}
+function scheduleCallback(stamp,deadline){
+  clearTimeout(callbackTimer);
+  const tick=async()=>{
+    if(stamp!==seq||state!=='callback')return;
+    const remaining=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+    if(remaining){el('guide').textContent='Luma vous rappellera dans '+remaining+' seconde'+(remaining>1?'s':'')+'.';callbackTimer=setTimeout(tick,220);return;}
+    if(!navigator.onLine){el('guide').textContent='Le rappel reprendra dès le retour de la connexion.';return;}
+    if(pending&&!(await settlePending(stamp))){if(stamp===seq){el('guide').textContent='En attente du retour du serveur local…';callbackTimer=setTimeout(tick,1500);}return;}
+    if(stamp===seq)await begin(true);
+  };tick();
+}
+async function disconnect(wantsCallback){
+  if(state==='idle'&&!call&&!pending)return;
+  const previous=call||pending?.id||oldId,stamp=++seq;call=null;cancelMedia();
+  if(previous){pending={id:previous,callback:wantsCallback};savePending(pending);}
+  if(wantsCallback){
+    closeUtterances();paint('callback','Luma vous rappellera dans 4 secondes.');
+    const deadline=Date.now()+4000;
+    await settlePending(stamp);
+    if(stamp===seq)scheduleCallback(stamp,deadline);
+  }else{
+    paint('stopping','Fermeture de la ligne…');
+    const done=await settlePending(stamp);
+    if(stamp!==seq)return;oldId=null;
+    if(!done){finishing=true;paint('idle','Appel interrompu. La fermeture sera confirmée au retour du serveur.');}
+    else{finishing=null;await refresh();if(stamp===seq&&state==='stopping')paint(info?.can_start?'idle':'unavailable','L’appel est terminé.');}
+  }
+}
+async function retryFinal(){
+  if(pending&&!pending.callback&&!call&&navigator.onLine){const stamp=seq;
+    if(await settlePending(stamp)){finishing=null;oldId=null;await refresh();}}
+}
+async function forget(){
+  if(!['idle','unavailable'].includes(state)||finishing||!mayForget())return;
+  if(!purgeConfirm){purgeConfirm=true;el('forget-info').hidden=false;el('forget-cancel').hidden=false;el('forget').textContent='Confirmer le retrait';return;}
+  el('forget').disabled=true;
+  try{await api('forget',{},true);closeUtterances();await refresh();el('guide').textContent='Empreinte retirée. La copie locale est effacée.';}
+  catch(e){el('guide').textContent=errText(e);el('forget').disabled=false;}
+}
+el('main-action').addEventListener('click',()=>{
+  try{
+    if(state==='idle'){unlock();begin();}
+    else if(state==='ringing')answer();
+    else if(state==='unavailable')refresh();
+    else if(state==='callback'){unlock();scheduleCallback(seq,Date.now());}
+
+  }catch(e){el('guide').textContent=errText(e);}
+});
+el('mic-action').addEventListener('click',()=>{if(call&&answerReady)activateMic(seq);});
+el('audio-action').addEventListener('click',()=>{if(call&&answerReady)refreshSound(seq);});
+el('clip').addEventListener('click',finishClip);
+el('cut').addEventListener('click',()=>disconnect(true));
+el('end').addEventListener('click',()=>disconnect(false));
+el('consent').addEventListener('change',()=>{if(state==='ringing')paint('ringing',lastGuide);});
+el('forget').addEventListener('click',forget);
+el('forget-cancel').addEventListener('click',()=>{purgeConfirm=false;el('forget-info').hidden=true;el('forget-cancel').hidden=true;el('forget').textContent=forgetLabel();});
+window.addEventListener('offline',()=>{if(call)disconnect(true);});
+window.addEventListener('online',()=>{if(state==='callback')scheduleCallback(seq,Date.now()+4000);else{retryFinal();refresh();}});
+window.addEventListener('pagehide',()=>{
+  const id=call||pending?.id;if(!id)return;const next={id,callback:call?true:pending.callback};
+  savePending(next);cancelMedia();
+  fetch('/api/hangup',{method:'POST',headers:{'Content-Type':'application/json','X-Appel-Local':'1'},body:JSON.stringify({call_id:id,callback:next.callback}),keepalive:true}).catch(()=>{});
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(!call&&state!=='callback')refresh();retryFinal();}});
+paint('idle','Vérification des services locaux…');
+if(pending?.callback){paint('callback','La page a été rechargée. Relancez le rappel quand vous êtes prêt.');el('action-label').textContent='Relancer le rappel';el('main-action').disabled=false;}
+if(pending&&!pending.callback){finishing=true;retryFinal();}
+refresh();
+setInterval(()=>{retryFinal();if(!call&&(state==='idle'||state==='unavailable'))refresh();},15000);

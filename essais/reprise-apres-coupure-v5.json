@@ -1,0 +1,148 @@
+{
+  "public": [
+    {
+      "route": "entities",
+      "status": 201,
+      "ms": 1217.7
+    },
+    {
+      "route": "voice:enroll",
+      "status": 200,
+      "ms": 5047.1,
+      "empreinte_confirmee": true
+    },
+    {
+      "route": "events:batch",
+      "status": 202,
+      "ms": 966.4
+    },
+    {
+      "route": "job",
+      "status": 200,
+      "ms": 182.2,
+      "statut": "processing",
+      "entite_attestee": true
+    },
+    {
+      "route": "job",
+      "status": 200,
+      "ms": 299.7,
+      "statut": "completed",
+      "entite_attestee": true
+    },
+    {
+      "route": "voice:identify",
+      "status": 200,
+      "ms": 2218.2,
+      "match": true
+    },
+    {
+      "route": "recall",
+      "status": 200,
+      "ms": 1450.2,
+      "fait_retrouve": true,
+      "preuves": 5
+    },
+    {
+      "route": "events:batch",
+      "status": 202,
+      "ms": 1045.2
+    },
+    {
+      "route": "voice:forget",
+      "status": 200,
+      "ms": 145.4,
+      "oubliee": true
+    }
+  ],
+  "etapes": [
+    {
+      "etape": "depot",
+      "ms": 7920.2,
+      "owner": true,
+      "enrolled_now": true,
+      "transcription_fait": true,
+      "reponse": true,
+      "rappels": 0
+    },
+    {
+      "etape": "premier_avis_confirme",
+      "revision": 1,
+      "sources_par_type": {
+        "parole_confirmee": 1
+      }
+    },
+    {
+      "etape": "rappel_apres_coupure",
+      "ms": 4930.0,
+      "owner": true,
+      "recall_ms": 1458,
+      "fait_dans_Basira": true,
+      "fait_dans_replique": true
+    },
+    {
+      "etape": "reprise_expressive",
+      "ton": "pose",
+      "aucune_mention_mecanique": true,
+      "violet_repris": true,
+      "conseil_eclairage": true
+    },
+    {
+      "etape": "synthese_replique",
+      "http": 200,
+      "ms": 2063.2,
+      "frequence_hz": 24000,
+      "mono": true,
+      "bits": 16,
+      "secondes": 15.19,
+      "signal": true
+    }
+  ],
+  "profil_temporaire_retire": true,
+  "durees_pcm_s": {
+    "depot": 12.83,
+    "reprise": 9.68
+  },
+  "flash": [
+    {
+      "reprise": false,
+      "revision_precedente": 0,
+      "sources_par_type": {
+        "parole_du_tour": 1
+      },
+      "fait_dans_extraits": false,
+      "fait_dans_historique": false,
+      "fait_dans_question": true,
+      "annexe_valide": true,
+      "interpretations": [
+        {
+          "categorie": "beliefs",
+          "interpretation_fictive": "Camille semble accorder plus d'importance au rendu fidèle des couleurs qu'à l'intensité lumineuse, pour ses aquarelles.",
+          "appuis": 1,
+          "contre_preuves": 0
+        }
+      ],
+      "extraits": 0,
+      "ton": "pensif"
+    },
+    {
+      "reprise": true,
+      "revision_precedente": 1,
+      "sources_par_type": {
+        "parole_confirmee": 1,
+        "rappel_basira": 5,
+        "parole_du_tour": 1
+      },
+      "fait_dans_extraits": true,
+      "fait_dans_historique": false,
+      "fait_dans_question": false,
+      "annexe_valide": false,
+      "interpretations": [],
+      "extraits": 5,
+      "ton": "pose"
+    }
+  ],
+  "premier_avis_effectivement_restaure": true,
+  "oubli_route_ok": true,
+  "points_de_vue_retires": true
+}

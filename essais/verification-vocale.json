@@ -1,0 +1,44 @@
+{
+  "clips_s": [
+    6.9736875,
+    7.124875
+  ],
+  "http": [
+    {
+      "route": "entities",
+      "status": 201,
+      "ms": 1005.9
+    },
+    {
+      "route": "voice:enroll",
+      "status": 200,
+      "ms": 6655.0
+    },
+    {
+      "route": "voice:identify",
+      "status": 200,
+      "ms": 2892.3,
+      "decision": "match",
+      "dans_not_enrolled": false
+    },
+    {
+      "route": "voice:forget",
+      "status": 200,
+      "ms": 226.8,
+      "memes_entite": true,
+      "deleted": true
+    },
+    {
+      "route": "voice:identify",
+      "status": 200,
+      "ms": 6099.4,
+      "decision": "unknown",
+      "dans_not_enrolled": true
+    }
+  ],
+  "enroll_ok": true,
+  "match_phrase_distincte": true,
+  "profil_retire": true,
+  "oubli_verifie": true,
+  "repertoire_temporaire_retire": true
+}
