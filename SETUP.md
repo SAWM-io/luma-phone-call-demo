@@ -1,6 +1,6 @@
 # Set up Luma on a Mac
 
-The tested configuration is Apple Silicon with macOS 26, Apple’s macOS 26 build tools, Python 3.14 for the server and CPython 3.11 for Kokoro. Run the commands in Terminal from the repository root. You need a browser with microphone access, audio output and separate credentials for Basira and DeepSeek.
+The tested configuration is Apple Silicon with macOS 26, Apple’s macOS 26 build tools and Python 3.14 for the server. Run the commands in Terminal from the repository root. You need a browser with microphone access, audio output and separate credentials for Basira, DeepSeek and, when selected, Cartesia. The optional local Kokoro engine requires CPython 3.11.
 
 ## Server and French speech recognition
 
@@ -8,12 +8,34 @@ The tested configuration is Apple Silicon with macOS 26, Apple’s macOS 26 buil
 python3.14 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 xcrun swiftc -O -parse-as-library transcrire.swift -o transcrire
+xcrun swiftc -O -parse-as-library transcrire_flux.swift -o transcrire_flux
 ./transcrire --probe
 ```
 
 If xcrun is missing, run `xcode-select --install`. The probe should report Apple SpeechTranscriber or Apple DictationTranscriber and a French locale. If French is missing, enable French dictation under System Settings → Keyboard → Dictation and rerun the probe once the language resources are installed.
 
 ## French speech synthesis
+
+### Cartesia live streaming
+
+Keep the key on the server. Set `CARTESIA_API_KEY` in the launch environment, or create `~/.config/sawm/luma-cartesia.json` outside the checkout with mode `0600`:
+
+```json
+{
+  "api_key": "YOUR_CARTESIA_API_KEY",
+  "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+  "model_id": "sonic-3.6",
+  "api_version": "2026-08-14"
+}
+```
+
+`LUMA_CARTESIA_CONFIG` overrides that path. `CARTESIA_VOICE_ID`, `CARTESIA_MODEL` and `CARTESIA_API_VERSION` override individual values. Automatic selection uses Cartesia when a key is configured; `LUMA_TTS_PROVIDER=cartesia` requires it explicitly, and `LUMA_TTS_PROVIDER=local` selects Kokoro. A configured Cartesia failure is reported; it does not silently change the selected voice. Startup itself spends no TTS credits.
+
+The configuration example uses the Daniel catalogue voice; replace `voice_id` with your chosen voice. French responses use `language: fr` and 24 kHz mono PCM16. The server forwards chunks from the [Cartesia streaming bytes endpoint](https://docs.cartesia.ai/api-reference/tts/bytes) as they arrive. The browser decodes sample-aligned frames progressively with an 80 ms initial scheduling reserve and a shared audio timeline. Barge-in aborts the browser fetch, scheduled audio and the corresponding server/provider stream. Only fixed public fillers can be cached in RAM. The browser receives neither the key nor raw provider responses. Cartesia receives Luma's response text, including any authorized recalled content used in that answer; microphone samples remain in the existing transcription/Basira pipeline.
+
+Sonic interprets French wording and pacing naturally. Explicit emotion tags are not sent: Cartesia documents those controls as English-only. Tone changes adjust speaking speed within the documented range. They are delivery guidance, not a claim of subjective feelings. See [Cartesia's delivery controls](https://docs.cartesia.ai/build-with-cartesia/capability-guides/volume-speed-emotion).
+
+### Optional local Kokoro engine
 
 The installer requires CPython 3.11 and pip 22.3 or later. It verifies both model file hashes and the 13 pinned packages, then synthesises a French phrase at 24 kHz. The default runtime directory is `~/Library/Application Support/SAWM/Appel local-voix`. To choose another directory, export an absolute path in `SAWM_LUMA_VOIX` before installing and launching.
 
@@ -65,7 +87,7 @@ The launcher opens the phone at http://127.0.0.1:8791. If this version is alread
 These Python tests use simulated services and synthetic speech. The transcription test requires a French system voice and ffmpeg on the PATH.
 
 ```sh
-.venv/bin/python -m unittest test_memoire test_modele test_serveur test_experience_luma test_voix_luma
+.venv/bin/python -m unittest test_memoire test_modele test_serveur test_experience_luma test_voix_luma test_temps_reel
 ```
 
 The optional test_voix_locale suite covers legacy WeSpeaker profiles. Set SAWM_PROJECT_ROOT to the existing project containing output/prototype-voix-20261126/env/bin/python and output/prototype-voix-20261126/modeles/wespeaker_en_voxceleb_resnet34_LM.cmn.onnx, then run `.venv/bin/python -m unittest test_voix_locale`. It uses the Thomas and Amélie system voices.
@@ -77,6 +99,42 @@ outils_ui=$(mktemp -d)
 npm install --prefix "$outils_ui" playwright
 export PLAYWRIGHT_MODULE="$outils_ui/node_modules/playwright"
 export PYTHON="$PWD/.venv/bin/python"
-node tests_ui/incidents.cjs
 node tests_ui/parcours.cjs
 ```
+
+## Optional services and deadlines
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `SAWM_APPEL_CONTACT` | `Camille` on a new line | Expected demonstration contact; an existing line retains its name |
+| `BRAVE_SEARCH_API_KEY` | unset | Broad public web search; otherwise actual Wikipedia search |
+| `LUMA_DOCUMENTS_DIR` | unset | Explicitly authorized local `.txt` / `.md` directory; symlinks are skipped |
+| `LUMA_RECALL_MODE` | `tsst` | Native TSST; `classic` selects classic recall |
+| `LUMA_RECALL_DEADLINE` | `1.5` seconds | Foreground wait; a late result can be used if still relevant |
+| `LUMA_LATE_RECALL_DEADLINE` | `8` seconds | Maximum age for a late recall |
+| `LUMA_VOICE_DEADLINE` | `2.5` seconds | Established-call speaker check deadline |
+| `LUMA_TOKEN_DEADLINE` | `6` seconds | Provider connection/stream read timeout |
+| `LUMA_GENERATION_DEADLINE` | `18` seconds | Entire generation, including the optional opinion annex |
+| `LUMA_TIMEZONE` | `Europe/Paris` | Explicit historical-date cutoff |
+
+These are time budgets, not latency promises. The first sentence can play before the final opinion annex is complete. A reply is never called durably saved merely because generation finished.
+
+## Upgrade and rollback
+
+Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The launcher recognizes versions 1–11, verifies that the listening process belongs to this exact app and owner, and replaces it with version 12. It preserves the owner profile and private journal. It does not touch the production Basira service. Do not start a second copy against the same profile to perform benchmarks.
+
+Before upgrading an existing deployment, back up the private state with SQLite's backup API and copy the voice profile JSON into a private directory. Keep credentials and backups outside Git. To roll back, stop the local launcher-owned process and run the previous code with its compatible state backup. Do not delete the live Basira voiceprint as a rollback step.
+
+The new WebSocket route requires the pinned `websockets` dependency. The file-ASR fallback works if the streaming helper is missing, but that is degraded operation, not a successful streaming deployment.
+
+### Short-turn speaker continuity
+
+On an existing SAWM Mac, the pinned legacy WeSpeaker runtime is reused automatically. On another machine, set `LUMA_SPEAKER_PYTHON` to a CPython 3.11 environment with `sherpa-onnx==2.0.1`, and `LUMA_SPEAKER_MODEL` to `wespeaker_en_voxceleb_resnet34_LM.cmn.onnx`. The model must match SHA-256 `ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b`. The server reports `voice_continuity_available`. Without this runtime, it still uses remote Basira verification and abstains on short samples.
+
+`LUMA_HISTORY_DEADLINE` controls the foreground wait for an explicit historical lookup (4 seconds by default). Recent verified local episodes remain usable while Cloud ingestion or a deep recall is pending. A lookup can search at most 320 native evidence items; the console's coverage metadata records truncation. No claim is made to retrieve an unlimited corpus in one request.
+
+### Provider recovery and speaker handoff
+
+`LUMA_ATTEMPT_DEADLINE=3.5` bounds each of at most two generation attempts. The second uses plain spoken text to avoid repeating a broken JSON-format response. Only complete text actually received is retained after a partial failure; provider availability is not guaranteed. `test_stream_resilience.py` injects blank JSON, malformed/truncated replies, disconnects, invalid credentials and cancellation. `test_interlocuteurs.py` covers named guests, owner return, temporary-guest return, short-take accumulation and private-memory isolation.
+
+On the phone, let the original speaker be verified, have another consenting speaker answer, then return without saying the original name. Also test a call initially answered by the guest. The current-speaker panel and per-turn provider diagnostics show what actually happened. Call participants not enrolled in Basira retain temporary contexts only for that call.

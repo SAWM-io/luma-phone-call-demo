@@ -1,0 +1,119 @@
+# Luma real-time architecture · version 12
+
+## Data flow
+
+```mermaid
+flowchart LR
+  Mic[Microphone + echo reference] --> VAD[AudioWorklet + adaptive VAD]
+  VAD --> WS[Local WebSocket PCM]
+  WS --> STT[Apple streaming STT]
+  WS --> Speaker[Anticipatory speaker verification]
+  STT --> Router[Call / turn / speaker epoch]
+  Speaker --> Gate[Private-context gate]
+  Router --> L1[Live context]
+  Router --> L2[Basira evidence recall]
+  Router --> Web[Public search]
+  Router --> Docs[Authorized documents]
+  Router --> Business[Read-only catalogue]
+  Gate --> L2
+  L1 --> Model[DeepSeek Flash SSE]
+  L2 --> Model
+  Web --> Model
+  Docs --> Model
+  Business --> Model
+  Model --> Parser[Incremental spoken JSON field]
+  Parser --> TTS[Warm Kokoro + prefetch]
+  TTS --> Audio[Scheduled AudioContext buffers]
+  VAD --> Cancel[Cancel obsolete turn + queued audio]
+  Model --> Queue[Private SQLite durable outbox]
+  Queue --> Basira[Official Basira SDK]
+  Basira --> Receipt[Confirm receipt before opinion projection]
+```
+
+## Existing components retained
+
+The local ring/answer/callback flow, microphone permissions and recovery, Apple offline file-STT fallback, warm Kokoro process, six prosody styles, echo cancellation, Basira voice enrolment/deletion, SDK pin, evidence validator and durable opinion projection were retained. This is an incremental update rather than a replacement application.
+
+## Concurrency and deadlines
+
+`temps_reel.py` supplies turn-local event contexts, routing and bounded metrics. `serveur.py` owns one active call. Each utterance has its own ID; a speaker epoch invalidates prior private state. Audio input, speculative speaker checks, memory prefetch and independent research can overlap. A slow research branch has a separate deadline. The dialogue lock prevents two completed utterances from modifying the same call simultaneously; it does not stop audio capture or barge-in.
+
+`audio_flux.py` frames PCM into `transcrire_flux`, compiled from `transcrire_flux.swift`. French SpeechAnalyzer emits volatile results before the utterance ends. The final transcript is reused by the HTTP streaming dialogue; file transcription remains a real fallback. Audio is bounded to 22 seconds per socket, sockets to 25 seconds, and partial-result futures to five per call.
+
+The response transport is SSE. Context variables attach provider events to the right turn, including child tasks. HTTP streaming cancellation and `/api/interrupt` cancel old work. Explicit synthesis task registration prevents an interrupted phrase from remaining in the active TTS queue. Capture continues while synthesized speech plays.
+
+Read-only Basira calls use an atomic profile snapshot and validate its binding again after the network response. They do not acquire the Cloud-write mutation lock. A shared HTTPX connection pool is passed through the documented SDK constructor. Mutations remain serialized and idempotent. Foreground recall never waits for the outbox to drain.
+
+## Identity boundaries
+
+STT recognizes words. Voice verification compares a sample to the one enrolled profile. A declarative identity can contradict the expected contact but never unlocks it. This release does not provide general multi-speaker diarization or a directory of independently enrolled users. A guest remains temporary and is not merged into the owner's history. Pre-verification turns are not retroactively imported into the owner journal.
+
+A usable sample needs approximately three seconds of voiced audio. During longer incoming turns, verification can start before speech ends. Its result is held until the transcript and call/profile binding have been checked. Short samples can use a same-call ephemeral anchor only after the first Basira verification. The local matcher abstains on ambiguous or inadequate speech; an unavailable runtime retains the closed gate. This is measured continuity, not trust in a name, phone number or elapsed time. Spoken replay attacks and overlapping speakers remain limitations: this is conversational routing, not authentication. Sensitive transactions are not exposed.
+
+## Memory and temporal evidence
+
+The checked official SDK is Basira 1.2.1, SHA-256 `2a49eb7c2af6a4e47ff29ba22a7f1bc48364f389209f1b983a02cce5bef30162`. The downloaded official SDK matched this file during validation.
+
+Native `voice_enroll`, `voice_identify`, `voice_forget`, `remember_turn`, `job`, `recall_tsst` and `flashback` are used. Both documented evidence schemas are accepted: `basira-evidence/v1` and `basira-tsst-evidence/v1`. Scope, evidence identifier and `integrity_verified` must pass before any excerpt reaches generation. The SDK itself is unchanged.
+
+L2 uses TSST by default, with a bounded targeted request and ten evidence rows at most. `LUMA_RECALL_MODE=classic` selects the previously qualified classic recall. L3 recognizes explicit ISO dates in phrases such as `Que savait-on au 2026-12-04 ?` and calls the SDK Flashback method with a knowledge-time cutoff in the configured timezone. An unavailable historical projection is never replaced with today's evidence presented as historical. Vague dates are not silently resolved to a fabricated timestamp.
+
+Current utterances can correct older claims. Luma's evidence-linked interpretations preserve revision checks and contradiction references. They are separate from proven caller facts. This release does not call native ODVL ranking or SAWM Cloud response APIs; it does not relabel its DeepSeek-generated interpretations as a native ODVL state.
+
+## Storage and consent
+
+Original owner state is preserved. The local journal and profile are private, with a backup made before upgrading. Raw input audio is ephemeral; file-STT temporary WAVs are deleted. Only consented enrolment/verification samples are sent to Basira. Text plus the permitted context reaches DeepSeek. Public search receives the user's public query, without appended private memory. API credentials never reach the browser or telemetry.
+
+The SQLite outbox survives restarts. A receipt accepted by the service is distinct from a completed job. An unconfirmed proposal is never projected as an established opinion. Removing the voiceprint also clears the local journal and its association. Basira text history has its own retention lifecycle and is not falsely described as erased by voiceprint deletion.
+
+Supervision buffers are bounded in RAM. Text events are filtered to the active call and speaker epoch, so a new caller does not receive the previous person's technical transcript or evidence. Aggregate timings and write counts remain operational statistics.
+
+## Main changed files
+
+- `serveur.py`: streaming routes, speaker checks, privacy gates, asynchronous recalls, outbox confirmation, scoped supervision and cancellation.
+- `modele.py`: persistent async provider client, real SSE generation, open dialogue, grounded research context and configurable deadlines.
+- `memoire.py`: nonblocking read snapshots, shared transport, native TSST/Flashback, strict evidence integrity and detailed voice verdicts.
+- `app.js`, `index.html`, `style.css`: partial transcription, response prefetch and scheduled playback, interruption metrics and the live console in the SAWM design.
+- `temps_reel.py`, `audio_flux.py`, `transcrire_flux.swift`, `recherche.py`: orchestration primitives, local streaming STT and read-only specialists.
+- `lancer.py`, launcher scripts, setup files: version-aware deployment and standalone setup.
+- `test_temps_reel.py`, `test_memoire.py`, `test_serveur.py`, `tests_ui/parcours.cjs`: acceptance and regression coverage.
+
+## Version 8 additions
+
+`continuite_vocale.py` runs the pinned WeSpeaker extractor in a warm local process. A remote-verified sample establishes an in-memory anchor; follow-ups need at least 700 ms of useful speech. A cosine score of at least 0.70 permits continuity, at most 0.38 rejects it, and intermediate scores abstain. These are engineering thresholds validated on synthetic fixtures, not a population-wide false-acceptance guarantee. Overlapping speakers and replay remain unsupported. The worker clears its last input references after each request and is killed on forgetting.
+
+Historical routing recognizes French recall variants and cancels an unrelated prefetch whether it is running or finished. Native `recall_deep(depth=320)` validates every returned evidence row before selecting a compact topic-relevant context. A generic callback uses a separate resume plan to avoid filtering out the previous subject by the words of a greeting. A zero-match named subject is reported as missing, rather than replaced by unrelated memories.
+
+`Journal.recall_local` searches up to 2,000 saved turns within the exact verified profile. Local dialogue has distinct provenance and includes accepted but not yet Cloud-confirmed words. Cancelled or failed answers no longer discard the verified user's utterance: the writer can call the documented SDK `remember` method for a user-only message. Existing native event IDs make retrying the same event idempotent. Legacy accepted records can recover their original receipts by replaying the same identifiers.
+
+## Version 9 speaker scopes and Flash recovery
+
+`interlocuteurs.py` maintains per-call worlds: the registered owner opens `person/private`; each unregistered voice opens its own `call/speaker/temporary` world; a separate call-level topic list carries only public product topics. Returning to a speaker restores the corresponding temporary history or registered-owner journal. Switching epochs invalidates selected private context and prefetches while retaining other speakers' in-memory references for this call. No global space-wide memory is exposed to an unknown voice.
+
+Local observations start alongside STT and can publish provisional hypotheses every half-second of audio. The final routing decision waits for the transcript and a usable sample. Temporary voices use up to three confidently associated references, a 0.70 match threshold and a 0.06 separation margin. This avoids treating a phonetic variation as a new person merely because it differs from the first sample. Unknown-world audio is accumulated separately; a native match can restore the owner after several short utterances. No audio from two distinct voice worlds is concatenated.
+
+Current speaker metadata is supplied to generation independently of historical utterances. A previous guest saying “I am ChatGPT” cannot override the next turn's verified owner. A declared name is labelled as declared. The supervision panel shows the actual active speaker and temporary/persistent scope.
+
+`modele.py` distinguishes authentication, HTTP, network, timeout, blank JSON, invalid JSON and truncated JSON. DeepSeek documents that JSON-mode non-JSON output can be replaced with spaces: [official JSON Output documentation](https://api-docs.deepseek.com/guides/json_mode/). The structured attempt is bounded by `LUMA_ATTEMPT_DEADLINE` (3.5 seconds by default); at most one plain-speech attempt follows when no speech has been emitted. Authentication failures and user cancellation are not retried. Complete speech survives a truncated optional opinion annex; incomplete trailing words are discarded, not invented. Diagnostic events/logs include counts, finish reason and failure category, never provider body text, keys or chain-of-thought.
+
+The local demo currently has one enrolled persistent owner. Other participants have distinct temporary contexts inside the call. Persistent multi-person enrolment, group authentication, overlapping-speaker separation and liveness are not claimed.
+## Version 10: Cartesia audio transport
+
+With a configured server-side Cartesia key, `voix_cartesia.py` reuses one HTTPX pool and streams raw 24 kHz mono PCM16 from `/tts/bytes`. The API version and selected voice/model are configurable. `/api/say/stream` forwards bounded length-prefixed PCM frames through an eight-frame queue, with distinct end/error markers. The first upstream chunk is required before HTTP success; later failures cannot masquerade as a complete utterance. `/api/say` retains WAV compatibility.
+
+`prepareVoice` starts each sentence request immediately; `voiceChunks` handles split frame headers and samples, and `playVoice` schedules Web Audio buffers continuously with an initial 80 ms reserve. All output still passes through the existing echo-reference bus. The same turn ID owns generation, audio fetch and provider tasks, so interruption and hangup close them together. Cancellation also explicitly closes an upstream generator blocked by backpressure. No provider retry occurs after the first audio has been emitted, preventing repeated speech.
+
+The one-owner Basira verification, temporary guest worlds and memory-scope boundaries are unchanged. Only the response text is sent to Cartesia. French tone uses wording and modest speed guidance; English-only emotion controls are not claimed for French.
+
+## Version 11: handoff continuity
+
+Rolling speaker previews are provisional and may cover only a phonetic fragment. The finalized turn now computes its own embedding from the complete useful speech, alongside final transcription. Existing confidence thresholds and guest-world separation remain unchanged. A weak/unmatched sample does not inherit another guest's temporary history.
+
+A call-level introduction flag prevents uncertain world changes from replaying the scripted owner/guest greeting. A name question is armed only when actually asked, and a matched guest keeps the declared name. “Chat GPT” is parsed as one declared label, never as proof of owner identity. Model context distinguishes a temporary guest from a genuinely new introduction and directs the agent to continue the current subject after a handoff. Shared renewal context is only a generic topic label; private account details and historical owner evidence remain excluded.
+## Version 12: scored speaker tracking and native receipt lineage
+
+Every rolling observation compares the current audio against all within-call references through `suivi_voix.py`, independently of transcription and generation. Previews run at most once per 500 ms of incoming audio when the worker is available. The final utterance still receives its own full-speech comparison. A local assignment requires a cosine score of at least 0.70 and a separation margin of at least 0.06; ambiguous observations abstain. The UI displays clamped 0–100 similarity indices, candidate scores, provisional status and pending native checks. These are not calibrated probabilities or liveness/authentication claims.
+
+The original owner reference is retained alongside up to three additional native-verified references. Native comparisons are bound to profile, turn and an exact audio digest, with at most two pending checks. A late successful native receipt can add a reference only while the same call/profile remains valid; it never exposes memories to the current speaker by itself. A temporary owner alias can be marked only from exact audio that received a native confirmation. Alias histories are never merged into the owner's journal. Name conflicts remain closed for uninterrupted same-voice roleplay, but a confidently different intervening voice permits a verified owner return. Common acknowledgements such as “OK” cannot establish a declared identity.
+
+Interrupting a pending comparison discards its routing task and frozen sample. Its native receipt may still improve later references, while the next utterance needs its own evidence. A streaming prefetch with a different audio digest cannot authorize final audio. All references, native-task associations and speaker histories are cleared at hangup or forgetting; none are persisted as new guest profiles.

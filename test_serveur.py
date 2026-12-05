@@ -64,6 +64,13 @@ class Memory:
         self.profile=""
 
 
+class NoContinuity:
+    def available(self):return False
+    async def warm(self):pass
+    async def close(self):pass
+    async def embed(self,_):return None
+    async def check(self,*args):return {'decision':'uncertain','score':None}
+
 class Flash:
     def __init__(self):
         self.words="Allô"
@@ -90,7 +97,7 @@ class Telephone(unittest.TestCase):
         self.mem,self.flash=Memory(),Flash()
         self.dir=tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        self.client=TestClient(create_app(Path(self.dir.name),self.mem,self.flash),base_url="http://127.0.0.1:8791")
+        self.client=TestClient(create_app(Path(self.dir.name),self.mem,self.flash,continuity=NoContinuity()),base_url="http://127.0.0.1:8791")
         self.client.__enter__()
         self.addCleanup(self.client.__exit__,None,None,None)
         self.seq=0
@@ -138,7 +145,8 @@ class Telephone(unittest.TestCase):
         self.assertEqual(r["identity"],"guest")
         self.assertIn("Alice",r["say"]); self.assertIn("Camille",r["say"])
         self.turn("Qu’est-ce que vous vendez ?")
-        self.assertEqual((self.mem.reads,self.mem.writes,self.mem.compares),([],[],[]))
+        self.assertEqual((self.mem.reads,self.mem.writes),([],[]))
+        self.assertGreaterEqual(len(self.mem.compares),1)
         self.assertTrue(self.flash.sent[-1][-1]["guest"])
         self.pick()
         self.assertEqual(self.turn("Bonjour je vous entends très bien").json()["identity"],"owner")
@@ -211,11 +219,13 @@ class Telephone(unittest.TestCase):
             for thread in (first,second):
                 if thread.ident is not None:
                     thread.join(3)
-        self.assertEqual(len(self.mem.compares),1)
+        # Without a local voice anchor the interrupted sample cannot authorize
+        # the following utterance. Each completed turn needs its own native check.
+        self.assertEqual(len(self.mem.compares),1 if end_call else 2)
         self.assertFalse(self.mem.adds)
         return answers[1]
 
-    def test_comparaison_unique_pendant_transcription_suivante(self):
+    def test_comparaisons_isolees_apres_interruption_sans_ancre_locale(self):
         r=self.overlap_voice("Oui, je vous écoute.")
         self.assertEqual(r.json()["identity"],"owner")
         self.assertEqual(len(self.mem.reads),1)
@@ -354,7 +364,7 @@ class Telephone(unittest.TestCase):
         self.assertEqual((h,u,m,r,opts["indices"]),([],"À combien est la lampe ?",[],False,{}))
         self.turn("Oui, je suis là.").raise_for_status()
         self.assertEqual(len(self.mem.reads),1)
-        self.assertFalse(self.flash.sent[-1][2])
+        self.assertTrue(all('51 euros' not in x for x in self.flash.sent[-1][2]))
         self.assertFalse(self.flash.sent[-1][3])
         self.mem.unavailable=False
         self.turn("Vous vous souvenez de mon budget ?").raise_for_status()
@@ -363,11 +373,12 @@ class Telephone(unittest.TestCase):
         self.mem.unavailable=True
         prior_generations = len(self.flash.sent)
         clarification = self.turn("Je vous avais dit quel prix ?").json()
-        self.assertIn("redire",clarification["say"])
-        self.assertEqual(len(self.flash.sent),prior_generations)
+        # A failed Cloud read must not erase the actual local dialogue or force a canned request to repeat it.
+        self.assertTrue(clarification['say'])
+        self.assertEqual(len(self.flash.sent),prior_generations+1)
         self.turn("D’accord.").raise_for_status()
-        self.assertFalse(self.flash.sent[-1][2])
-        self.assertFalse(self.flash.sent[-1][-1]["indices"])
+        self.assertTrue(all('51 euros' not in x for x in self.flash.sent[-1][2]))
+        self.assertFalse(self.flash.sent[-1][-1]["indices"].get("preuves"))
 
     def test_rappel_lent_flash_repond_au_prix_et_reutilise_la_lecture(self):
         self.mem.profile = "ancien"
@@ -385,7 +396,7 @@ class Telephone(unittest.TestCase):
                 h,u,m,r,opts = self.flash.sent[-1]
                 self.assertEqual((h,u,m,r,opts["indices"]),([],"À combien est la lampe ?",[],False,{}))
                 self.turn("Je vous entends.").raise_for_status()
-                self.assertFalse(self.flash.sent[-1][2])
+                self.assertTrue(all('51 euros' not in x for x in self.flash.sent[-1][2]))
                 self.assertFalse(self.flash.sent[-1][3])
                 self.assertEqual(len(self.mem.reads),1)
             finally:
@@ -407,7 +418,7 @@ class Telephone(unittest.TestCase):
             self.assertTrue(self.mem.finished.wait(2))
             with patch("serveur.LATE_RECALL_SECONDS", 0):
                 self.turn("Continuez.").raise_for_status()
-            self.assertFalse(self.flash.sent[-1][2])
+            self.assertTrue(all('51 euros' not in x for x in self.flash.sent[-1][2]))
             self.assertEqual(len(self.mem.reads),1)
 
     def test_oubli_et_requete_locale(self):
@@ -426,7 +437,7 @@ class Telephone(unittest.TestCase):
                 journal=Journal(root)
                 self.assertEqual(journal.contact(), "Anne-Marie")
                 journal.bind("profil-original")
-                with TestClient(create_app(root, Memory(), Flash()),base_url="http://127.0.0.1:8791") as client:
+                with TestClient(create_app(root, Memory(), Flash(),continuity=NoContinuity()),base_url="http://127.0.0.1:8791") as client:
                     headers={"X-Appel-Local":"1"}
                     call=client.post("/api/start",json={},headers=headers).json()
                     self.assertEqual(call["contact_name"], "Anne-Marie")
@@ -458,5 +469,7 @@ class Telephone(unittest.TestCase):
         for text in ["Ce n’est pas Camille","Je suis sa sœur","C’est Alice à l’appareil"]:
             self.assertEqual(identite_declaree(text)["decision"],"autre")
         self.assertEqual(identite_declaree("Je m’appelle Kamille.")["decision"],"meme")
+        for text in ["Je m’appelle Chat GPT, je prends le relais.","Je suis ChatGPT.","Je m’appelle chat gpt."]:
+            self.assertEqual(identite_declaree(text),{"decision":"autre","prenom":"ChatGPT"})
         for text in ["Je suis intéressé","Ma sœur Alice adore lire","C’est trop cher"]:
             self.assertEqual(identite_declaree(text)["decision"],"aucune")

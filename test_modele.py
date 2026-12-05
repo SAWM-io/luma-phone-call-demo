@@ -13,6 +13,21 @@ from expression import Replique, TONS, avis_valide, contexte_experience, refus_n
 from voix_luma import TONS as PROFILS_VOCAUX
 
 class ModeleTest(unittest.IsolatedAsyncioTestCase):
+    async def test_returning_guest_is_not_marked_as_a_new_introduction(self):
+        from temps_reel import SPEAKER
+        def endpoint(key,path,payload):
+            data=json.loads(payload['messages'][-1]['content'])
+            self.assertFalse(data['nouvel_interlocuteur'])
+            self.assertTrue(data['invite_temporaire'])
+            self.assertEqual(data['interlocuteur_actuel']['declared_name'],'ChatGPT')
+            return {'choices':[{'message':{'content':json.dumps({'texte':'On reprend la date de renouvellement.','ton':'pose'})}}]}
+        token=SPEAKER.set({'declared_name':'ChatGPT','presentation_deja_faite':True})
+        try:
+            with patch.object(modele,'_api',side_effect=endpoint),patch.object(modele,'_key',return_value='test'):
+                result=await modele.Modele().expression([], 'Je prends le relais pour la conversation.', [], False,guest=True,name='ChatGPT')
+            self.assertIn('renouvellement',result.texte)
+        finally:SPEAKER.reset(token)
+
     async def test_echec_generation_identifiable(self):
         for response in ({"choices":[]}, TimeoutError(), RuntimeError("DeepSeek HTTP 503.")):
             options = {"side_effect":response} if isinstance(response,BaseException) else {"return_value":response}
@@ -172,7 +187,7 @@ class SyntheseLocale(unittest.IsolatedAsyncioTestCase):
             aiff=str(Path(tmp)/'fixture.aiff')
             subprocess.run(['/usr/bin/say','-v','Thomas','-r','155','-o',aiff,
                 'Bonjour. Je cherche une lampe de bureau pour lire le soir.'],check=True)
-            pcm=subprocess.check_output(['ffmpeg','-v','error','-i',aiff,'-ar','16000','-ac','1','-f','s16le','-'])
+            pcm=subprocess.check_output(['/opt/homebrew/bin/ffmpeg','-v','error','-i',aiff,'-ar','16000','-ac','1','-f','s16le','-'])
             text=await modele.Modele().transcribe(pcm)
             words=re.findall(r"[^\W_]+",text.casefold())
             expected="bonjour je cherche une lampe de bureau pour lire le soir".split()

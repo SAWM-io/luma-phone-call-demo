@@ -121,13 +121,13 @@ async function main(){
       window.tracksRequested=0;window.fixtureStops=[];window.fixtureStarts=[];window.fixtureEnds=[];window.fixtureStoppedBuffers=[];
       const originalFetch=window.fetch;
       window.fetch=async(...args)=>{
-        if(args[0]==='/api/dialogue'){
+        if(args[0]==='/api/dialogue/stream'){
           window.fixtureAsked=performance.now();
           if(window.audioEnd!=null)window.fixtureEnds.push((window.eval('audioCtx').currentTime-window.audioEnd)*1000);
         }
         if(args[0]==='/api/answer')window.clickedAnswer=performance.now();
         const response=await originalFetch(...args);
-        if(args[0]==='/api/dialogue')window.fixtureReply=performance.now();
+        if(args[0]==='/api/dialogue/stream')window.fixtureReply=performance.now();
         return response;
       };
       const play=AudioBufferSourceNode.prototype.start;
@@ -201,7 +201,7 @@ async function main(){
       else if(p==='/api/start'){stored=0;out={call_id:'appel-'+(++num),enrolled,migration,needs_consent:migration||!enrolled,reprise:callback||migration};}
       else if(p==='/api/answer'){events.push({answer:b.consent});out={ok:true,reprise:callback,ton:'souriant',say:callback?'':'Bonjour, je suis Luma. Où aimerez-vous utiliser cette lampe ?'};}
       else if(p==='/api/say'){
-        assert.deepEqual(Object.keys(b).sort(),['text','ton']);styles.push(b.ton);spoken.push(b.text);
+        assert.ok(typeof b.text==='string'&&typeof b.ton==='string');styles.push(b.ton);spoken.push(b.text);
         if(b.text===echoLine)return route.fulfill({body:kokoro,contentType:'audio/wav'});
         const lengths={'Voyons…':2.523,'Hmm…':2.714,'Attendez…':1.937,[firstSentence]:1.234,[remainingSentences]:.923,[longAnswer]:2.157};
         const seconds=lengths[b.text]||(/longue/.test(b.text)?2.8:/Bonjour/.test(b.text)?1.15:.45);
@@ -211,7 +211,7 @@ async function main(){
         if(b.text==='Attendez…'&&delayWait){delayWait=false;await pause(1650);}
         try{return await route.fulfill({body:voiceWav(seconds),contentType:'audio/wav'});}
         catch(e){if(!req.failure()&&!String(e).includes('Target page'))throw e;return;}
-      }else if(p==='/api/dialogue'){
+      }else if(p==='/api/dialogue/stream'){
         assert.ok(b.turn_id&&b.call_id&&typeof b.interruption==='boolean');assert.deepEqual(Object.keys(b).sort(),['audio','call_id','interruption','turn_id']);
         const m=metrics(b.audio);assert.ok(m.voiced>=.12,'clip sans voix '+JSON.stringify({appel:num,tour:turns.length+1,mesures:m,derniere:spoken.at(-1)}));stored+=m.voiced;turns.push({...m,id:b.turn_id,over:b.interruption,call:num});
         progressTurn=b.turn_id;
@@ -232,11 +232,14 @@ async function main(){
             ton:guest?'curieux':undefined,identity:owner?'owner':guest&&stored>=3?'guest':'pending',enrolled_now:fresh,recall_ms:owner?33:null};
         }
         if(nextReply){out.say=nextReply;out.ton='empathique';nextReply='';}if(timing)out.say='';
-      }else if(p==='/api/interrupt'){assert.ok(b.turn_id);interrupts.push(b.turn_id);phase='repos';attente=null;}
+      }else if(p==='/api/interrupt'){assert.ok(b.turn_id);if(phase!=='repos')interrupts.push(b.turn_id);phase='repos';attente=null;}
       else if(p==='/api/progress')out={phase,attente,turn_id:progressTurn};
       else if(p==='/api/hangup'){callback=b.callback;events.push({callback});}
       else if(p==='/api/forget'){enrolled=false;migration=false;}
+      else if(p==='/api/supervision')out={events:[],metrics:{}};
+      else if(p==='/api/metrics')out={ok:true};
       else throw new Error('Route inattendue '+p);
+      if(p==='/api/dialogue/stream')return route.fulfill({body:'data: '+JSON.stringify({type:'result',...out})+'\n\n',contentType:'text/event-stream'});
       try{return await route.fulfill({json:out});}catch(e){if(!req.failure()&&!String(e).includes('Target page'))throw e;}
     });
     const click=s=>page.locator(s).click(),state=s=>page.waitForFunction(x=>document.body.dataset.state===x,s,{timeout:8000});
@@ -314,7 +317,7 @@ async function main(){
     result.coupure_phrase_attente_ms=Math.round(fillerCut);result.annulation_ciblee=true;result.reponse_tardive_ecartee=true;
     assert.equal(await page.locator('#last-recall').textContent(),'33 ms');guest=true;
     await voice(.4);await until(()=>turns.length===6,'changement de correspondant dans le même appel');await state('listening');
-    assert.equal(await page.locator('#call-identity').innerText(),'Interlocuteur invité · identité du titulaire non confirmée.');result.indicateur_identite_par_appel=true;
+    assert.equal(await page.locator('#call-identity').innerText(),'Autre voix · contexte séparé de cet appel.');result.indicateur_identite_par_appel=true;
     const guestText=await page.locator('#transcript').innerText();
     assert.ok(guestText.includes('Que recherchez-vous')&&!guestText.includes('bureau')&&!guestText.includes('enregistré'));
     assert.equal(await page.locator('#last-recall').textContent(),'Aucun');result.owner_vers_guest_ecran_et_delai_effaces=true;

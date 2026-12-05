@@ -1,0 +1,107 @@
+# Validation · 5 December 2026
+
+## Scope and reproducibility
+
+This update was tested on the existing Apple Silicon Mac with macOS French speech models, Python 3.14, Chrome, local Kokoro, the official Basira test API and DeepSeek Flash. Real-provider experiments used an isolated synthetic-voice profile, never the owner's voiceprint. The owner's private state was backed up before local deployment and was not replaced.
+
+Automated simulations, synthetic speech through real providers, a browser with a simulated microphone, and a real human/carrier telephone call are different test categories. **No human/PSTN validation is claimed.** No carrier account or number is configured in this repository.
+
+## Automated and browser results
+
+- 70 Python tests passed, including the original regressions and new orchestration/privacy/streaming scenarios.
+- Seven browser answer/microphone recovery checks passed.
+- The full browser regression suite passed: echo rejection, preserved first phoneme, barge-in, queued-audio cancellation, French sentence boundaries, short/tonal noise, one-shot wait cues, callback, enrolment and forgetting. No JavaScript errors were observed.
+- The browser regression scheduled adjacent speech buffers with **0 ms gap**. This verifies scheduling under the tested delivery conditions; it does not promise that a slow provider can never exhaust the buffer.
+- Actual Apple streaming STT produced 19 partial/final updates on a synthetic French utterance. The first update arrived after 501 ms in the accelerated-input engine test. The independent file-STT regression had one word error out of eleven synthetic words.
+- A real DeepSeek stream delivered its first complete spoken sentence after 949 ms in one isolated test. Actual public encyclopedia search returned three sources.
+- A synthetic microphone played in real time through Chrome and the real service stack. The first answer was scheduled after **4,880 ms** from detected speech end. Barge-in stopped playback after **138.4 ms** from speech onset. Physical output was muted; the physical microphone was not used.
+
+The console reports measured P50/P95/P99 and sample counts. With one observation, all three percentiles equal that observation; these are not production percentile estimates.
+
+## Before / after, real services
+
+Three paired runs used the same synthetic phrase and isolated Basira entity. The old path transcribed the completed recording, waited for memory, generated the entire reply, then synthesized the first sentence. The new path transcribed during incoming audio and streamed generated sentences to synthesis. Both runners shared the same Mac; this is a small diagnostic comparison, not a controlled production benchmark.
+
+| Paired run | v6 first audio ready | v7 first audio ready | Speaker outcome |
+| --- | ---: | ---: | --- |
+| 1 | Failed with HTTP 503 during identification | 7,021 ms | v7 used temporary context after the check was unavailable |
+| 2 | 8,717 ms | 4,584 ms | Both verified the synthetic owner |
+| 3 | 5,319 ms | 4,342 ms | Both verified the synthetic owner |
+
+For the **two comparable successful verified pairs**, the mean changed from **7,018 to 4,463 ms** (about 36% lower). The failed pair is retained in the record and excluded from that calculation. The clock stops when the first audio buffer is ready; this comparison excludes VAD, browser scheduling and PSTN. Do not equate it with the separate 4,880 ms browser observation.
+
+Another three-turn synthetic run measured 6,642 ms for initial enrolment, then 3,768 and 3,770 ms for first audio readiness. Recall took 918 and 990 ms in those two turns. These were earlier intermediate measurements, not a guarantee for every request. Later read-lock and speaker-prefetch changes need a larger real-world sample before claiming a new latency distribution.
+
+## Basira integration checks
+
+The official SDK download matched the pinned SHA-256. Real TSST retrieval returned `basira-tsst-evidence/v1` with the expected space and entity; its evidence was validated. A real historical knowledge-time query returned an explicitly historical result, without substituting current evidence. A different synthetic voice was rejected and routed to guest context. Outbox completion is checked through real job receipts.
+
+No native ODVL ranking or SAWM Cloud response call is claimed by this implementation. Luma's opinions use the existing evidence/revision contract and confirmed Basira-backed writes.
+
+## Acceptance matrix
+
+| Mission | Evidence | Remaining validation |
+| --- | --- | --- |
+| A · known person / automatic recall | Automated scenario, synthetic real-provider enrolment/recall, partial-text prefetch | Human repetition and a larger sample |
+| B · change during the call | Automated fresh-verification and privacy tests | Real two-human handoff |
+| C · same number, new person | Automated isolation; real different synthetic voice refused on callback | Real callers on a shared device |
+| D · unexpected external question | Read-only specialist tests and a real Wikipedia query | Broader Brave search requires its key |
+| E · concurrent research | Independent document/web branches checked for overlapping execution | Production documents and business API |
+| F · interruption | Real Chrome synthetic-input stop at 138.4 ms; full echo/barge-in regression | Physical room/speakerphone conditions |
+| G · correction | Current-turn correction and evidence revision tests | Domain-specific conflict resolution |
+| H · hangup / resume | Existing callback tests plus real synthetic profile reuse | Real human callback |
+| I · Basira unavailable | Recall-deadline and temporary-context tests | Extended outage/chaos campaign |
+| J · no cross-person disclosure | Scope/integrity gates, guest isolation, short-audio gate, invalidation tests | Adversarial multi-person evaluation |
+| K · long/noisy/accented speech | Echo, hesitation, short/tonal-noise regressions; French synthetic STT | Long human conversations, accents and overlapping speakers |
+| L · latency comparison | Small paired real-provider comparison above | Representative P95/P99 benchmark |
+
+## Remaining limits
+
+The <1 second simple-turn and <2 seconds memory-turn targets are **not achieved by the measured full stack**. The <250 ms interruption target was met in the synthetic Chrome test. An eight-second bound cannot be guaranteed across external provider stalls or first enrolment. The older Kokoro measurements below use full sentence WAV chunks; version 10 adds progressive PCM playback within each sentence when Cartesia is selected.
+
+This release supports one consented persistent owner profile per local line. Guests remain temporary; it is not a full directory of enrolled speakers. Voice verification is probabilistic, has no liveness protection and is not authentication. Three seconds of useful speech may be needed. Overlapping speakers, replay attacks and very short speaker handoffs require further work. Broader web search needs Brave credentials; Wikipedia alone does not establish current weather, prices or breaking news. The business integration is a read-only fictional catalogue, not an order/payment API.
+
+Run the Python and Chrome commands in [SETUP.md](SETUP.md). Test evidence generated during development stays outside the repository unless it contains only explicitly labeled synthetic data and aggregate measurements.
+
+## Version 8 recall regression
+
+80 Python tests pass. Added cases cover an old topic beyond the last eight local turns and first ten Cloud results, French historical requests, an unrelated running prefetch, short same-speaker continuity, a short different speaker, uncertain-speaker isolation, retained user words after a failed answer, user-only native writes and local episodic recall during a Cloud outage.
+
+A dedicated synthetic profile was created with the real Basira API and an explicitly labelled Luxembourg/April/robotics test episode. The corrected agent recovered that episode automatically on a callback, then continued it after a 1.3-second same-voice question. A different synthetic voice was routed to guest context. These tests use real Apple transcription, Basira, DeepSeek and the local continuity model; they are not a recovered human conversation and are not an end-to-end physical telephone latency benchmark. The synthetic voiceprint was deleted after validation.
+
+Independent local checks on three different short phrases matched Thomas (cosine 0.825–0.872) and rejected Amélie (0.237–0.303). The warm comparison took 20–27 ms for those synthetic fixtures. This does not establish a general human-speaker error rate.
+
+The earlier version's per-turn three-second gate could omit short personal turns, and interrupted generations could leave user-only input outside the Cloud outbox. The new path fixes those future omissions and can recover already-saved local episodes. It cannot reconstruct an old conversation whose transcript was never retained.
+
+## Version 9 · speaker return and real Flash recovery
+
+95 Python tests pass. New fault-injection cases check one retry for blank JSON and failed connections, no retry for authentication or cancellation, retained complete speech after a partial disconnect, and preservation of speaker metadata in the plain-speech recovery. Speaker tests cover owner → named guest → owner → same guest, distinct guest histories, name-only impersonation, contradictory declarations, a guest answering first and native owner recovery from multiple short same-voice takes.
+
+An isolated real-provider run used Thomas as the enrolled synthetic owner and Amélie as a temporary voice declaring “ChatGPT”. The real stack produced owner → guest → guest → owner → the same guest, recovered the owner's name and private test episode on return, and retained the guest's terrace topic without disclosing that private episode. The returning owner question lasted 2.09 seconds; the returning guest question lasted 1.08 seconds. A second call answered by the guest first also restored the owner once sufficient verified audio arrived.
+
+Crucially, this run reproduced an actual `provider_blank_json` failure. The bounded plain-speech retry recovered it and returned a spoken response in that turn, rather than a terminal “network exceeded” message. That guest turn took 2,048 ms for final transcription/routing/full text response in this test, excluding synthesis, VAD and physical playback. No end-to-end or population error-rate guarantee follows from it. The synthetic voiceprint was deleted after validation.
+
+Four independent provider probes with the earlier payload happened to return valid JSON. The user-reported failures were therefore intermittent, not a permanently dead telephone transport. The old implementation also grouped JSON parse failures and HTTP transport failures under the same network message. The new implementation records the actual category without exposing content or credentials.
+## Version 10 · Cartesia streaming
+
+On 5 December 2026, 109 Python tests passed, including 14 new deterministic Cartesia/route tests. They cover first PCM before completion, split samples, explicit successful/error endings, authentication without retries or secret leakage, one retry before audio only, cancellation closing the upstream stream, fixed-filler-only caching and preserved loopback/origin guards. The existing Chrome call regression also passed with zero JavaScript errors.
+
+A separate Chrome test used delayed synthetic PCM over actual HTTP and the real application JavaScript. It confirmed playback scheduling before synthesis completion, split frame/header handling, a 0 ms scheduled buffer junction, fetch cancellation closing the server connection, and audio cleanup after a midstream error. No microphone or external provider was used in that test.
+
+Real Cartesia Sonic 3.6 calls used voice `47c38ca4-5f35-497b-b1a3-415245fb35e1` with public French test phrases. A direct provider probe received first PCM at 288 ms. Through the deployed local API, first PCM arrived at 186 ms, synthesis completed at 514 ms, and 53 PCM frames represented 3.28 seconds of speech. In headless Chrome with the real provider, the first scheduled sound was at 287 ms including the initial reserve, generation completed at 540 ms, and 48 scheduled buffers had a maximum scheduled gap of 0 ms. Interrupting a second public phrase aborted the fetch and settled its playback task in 1 ms; no subsequent audio buffers were started.
+
+These are individual TTS-path observations, not end-to-end conversational latency or a physical acoustic measurement. The browser output was muted and no microphone was used. They exclude VAD, transcription, speaker verification, retrieval and language-model generation. Packet jitter and external-provider failures can still interrupt playback. The key stays in private server configuration, outside Git and browser payloads. Version 10 preserves the existing owner profile, journal and native Basira routing.
+## Version 11 · guest handoff regression
+
+113 Python tests passed. New regressions replay the reported named handoff, a corrected “Chat GPT” declaration, multiple guest follow-ups, unmatched voices without repeated name prompts, and an intentionally misleading streaming voice preview. The final routing test requires the complete utterance embedding and verifies the guest keeps the same speaker world. Guest/private-owner isolation and returning-owner verification remain covered. A model-payload test verifies a previously welcomed guest is no longer labelled as a new introduction.
+
+A separate synthetic run used real Apple French transcription, WeSpeaker and DeepSeek Flash with Thomas and Amélie, through the actual `/api/dialogue/stream` route. Basira was replaced only in that isolated run by a synthetic memory adapter; no human voiceprint, owner journal or Cloud Basira data was changed. The sequence completed owner → “ChatGPT” guest → three guest follow-ups → owner, with one stable guest ID, preserved declared name, temporary guest-only writes, no owner evidence exposed to the guest, and no repeated phone introductions. Two real blank-output failures were recovered by the existing bounded streaming retry. The six text-path observations ranged from 238 to 2,049 ms and exclude synthesis, VAD and physical playback.
+
+The operator's newly selected Cartesia voice `c9f95851-235c-458c-acfb-67cdb2558538` also returned valid French PCM in a real test, with first PCM at 213 ms. This is a TTS-only observation, not an end-to-end conversational guarantee. The selected voice is stored in private configuration; the public setup example remains configurable.
+## Version 12 · return recognition and similarity evidence
+
+124 Python tests pass. Regressions cover the exact false “c’est OK” identity claim, owner → temporary alias → genuinely different guest → owner, late native confirmation followed by a short owner turn, ambiguous candidate margins, scored output without raw voice vectors, and rejection of a positive streaming prefetch whose audio differs from the final utterance. Interrupted native checks cannot authorize the next turn. Without a local reference, that next turn requires its own fresh native comparison; the former single-check expectation was replaced for this reason. Existing memory-scope and same-voice declaration-conflict tests remain enforced.
+
+The full Chrome call regression, streamed PCM regression and dedicated similarity-panel test pass with zero JavaScript errors. The panel test uses explicit synthetic fixtures to check both per-voice indices, provisional status and the uncertain/pending-native state. The PCM test still checks connection cancellation, early scheduling and zero scheduled junction gap; physical audio is muted and no microphone is used.
+
+A separate isolated run used the real Cloud Basira native voice API and recall, Apple French transcription, WeSpeaker and DeepSeek Flash. Thomas represented a dedicated synthetic owner and Amélie a temporary guest declaring “TGPT”. The sequence completed owner → “c’est OK” owner follow-up → guest → guest follow-ups → returning owner → private dossier follow-up. The owner was correctly retained after “OK”, the guest kept one temporary speaker ID, guest generation received no owner memories, and the returning owner recovered the owner scope. Its local cosine similarity was 0.8211 against the native-verified owner reference and 0.1909 against the guest reference; the following owner turn scored 0.9294 and 0.2346 respectively. These are similarity observations from two synthetic voices, not calibrated identification accuracy, a human-voice benchmark or liveness protection. The dedicated synthetic voiceprint was withdrawn after the test. The actual owner profile, journal and voiceprint were untouched.
