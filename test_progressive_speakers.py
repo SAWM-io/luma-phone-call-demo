@@ -14,6 +14,8 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from serveur import create_app
+from contexte_appel import FilAppel
+from modele import ErreurGeneration
 from temps_reel import CALL_CONTEXT
 from test_serveur import Memory, Flash, NoContinuity
 
@@ -200,6 +202,58 @@ class ProgressiveSpeakers(unittest.TestCase):
         self.assertEqual(result['speaker_updates'],[])
         self.assertEqual(result['call']['identity'],r['identity'])
         self.assertEqual(self.mem.writes,[])
+
+    def test_failed_generation_binds_original_audio_before_an_uncached_retry(self):
+        # A failed model response leaves the original heard row in shared
+        # context, but no cached response. Its turn ID must stay bound to it.
+        self.mem.accept=False
+        original=struct.pack('<h',1000)*57600
+        changed=struct.pack('<h',2000)*57600
+        self.flash.words='Je poursuis cet échange sur un atelier.'
+        with patch.object(self.flash,'expression',side_effect=ErreurGeneration('Panne synthétique')):
+            failed=self.post('dialogue',call_id=self.cid,turn_id='retry',
+                             audio=base64.b64encode(original).decode())
+        self.assertEqual(failed.status_code,503)
+        before=self.inspect()
+        self.assertEqual(before['call_context']['user_events'],1)
+        self.assertEqual(self.mem.compares,[len(original)])
+        self.mem.accept=True
+        with patch.object(self.flash,'transcribe',wraps=self.flash.transcribe) as stt,\
+                patch.object(self.flash,'expression',wraps=self.flash.expression) as llm:
+            rejected=self.post('dialogue',call_id=self.cid,turn_id='retry',
+                               audio=base64.b64encode(changed).decode())
+            self.assertEqual(rejected.status_code,409)
+            stt.assert_not_called();llm.assert_not_called()
+        after=self.finish_native()
+        self.assertEqual(after['call_context']['user_events'],1)
+        self.assertEqual(after['speaker_updates'],[])
+        self.assertEqual(after['call']['identity'],before['call']['identity'])
+        self.assertEqual(after['call']['speaker_id'],before['call']['speaker_id'])
+        self.assertEqual(self.mem.compares,[len(original)])
+        self.assertFalse(self.mem.reads or self.mem.writes)
+        self.mem.accept=False
+        retry=self.post('dialogue',call_id=self.cid,turn_id='retry',
+                        audio=base64.b64encode(original).decode())
+        retry.raise_for_status()
+        self.assertEqual(self.inspect()['call_context']['user_events'],1)
+        self.turn('Je continue sur cet atelier.',tid='after_retry',ms=1800)
+        earlier=[x for x in self.flash.live[-1] if x['turn_id']=='retry']
+        self.assertEqual(len(earlier),1)
+        self.assertEqual(earlier[0]['text'],'Je poursuis cet échange sur un atelier.')
+        self.assertFalse(earlier[0]['verified'])
+        self.assertFalse(self.mem.reads or self.mem.writes)
+
+    def test_audio_binding_survives_shared_event_trimming_and_refuses_capacity(self):
+        shared=FilAppel(max_events=1,max_turns=2)
+        self.assertTrue(shared.bind_audio('first','original-digest'))
+        self.assertTrue(shared.user('first','unknown','Voix non attribuée','Première parole.'))
+        self.assertTrue(shared.bind_audio('second','second-digest'))
+        self.assertTrue(shared.user('second','unknown','Voix non attribuée','Nouvelle parole.'))
+        self.assertEqual([x['turn_id'] for x in shared.context()],['second'])
+        self.assertFalse(shared.bind_audio('first','replacement-digest'))
+        self.assertTrue(shared.bind_audio('first','original-digest'))
+        self.assertFalse(shared.bind_audio('third','new-digest'))
+        self.assertFalse(shared.bind_audio('first','replacement-digest'))
 
     def test_late_old_call_receipt_cannot_relabel_a_new_calls_same_turn_id(self):
         self.mem.ignore_cancel=True

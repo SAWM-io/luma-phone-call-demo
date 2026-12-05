@@ -128,6 +128,13 @@ class FilAppel:
             self._events.pop(0)
             self._trimmed += 1
 
+    def bind_audio(self, turn_id, digest):
+        """Keep the first finalized audio identity for the lifetime of this turn."""
+        turn = self._turn(turn_id)
+        if turn is None:
+            return False
+        return turn.setdefault('audio_digest', digest) == digest
+
     def user(self, turn_id, speaker_id, label, text, verified=False):
         """Record one final input per turn; repeats cannot rename its speaker."""
         text = self._text(text)

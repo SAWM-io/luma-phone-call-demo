@@ -844,9 +844,12 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
     async def dialogue(c, req):
         data = pcm(req.audio, 3200)
         stamp=time.perf_counter()
-        c.verified_turn=False
         clip,voiced=useful_speech(data)
-        c.voice_takes[req.turn_id]={'digest':hashlib.sha256(clip).hexdigest(),'frozen':False,'eligible':False}
+        digest=hashlib.sha256(clip).hexdigest()
+        if not c.fil.bind_audio(req.turn_id,digest):
+            raise HTTPException(409,"Cet identifiant de parole est déjà utilisé. Reprenez avec une nouvelle phrase.")
+        c.verified_turn=False
+        c.voice_takes.setdefault(req.turn_id,{'digest':digest,'frozen':False,'eligible':False})
         while len(c.voice_takes)>40:c.voice_takes.pop(next(iter(c.voice_takes)))
         # Streaming previews use sliding excerpts (at most two seconds). They are
         # provisional: route the final turn from its complete useful speech,
@@ -1002,11 +1005,12 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                         world.sample.clear();world.voiced=0;world.checked_bytes=0
 
         shared_followup=c.fil.continues(heard)
-        c.fil.user(req.turn_id,c.worlds.active or 'unknown',
+        registered=c.fil.user(req.turn_id,c.worlds.active or 'unknown',
                    c.contact if c.verified_turn else c.name or 'Voix non attribuée',heard,verified=c.verified_turn)
         take=c.voice_takes[req.turn_id];world=c.worlds.guests.get(c.worlds.active)
-        take.update(frozen=True,eligible=not c.verified_turn and not c.name and not declared_other
-                    and not (world and (world.claimed_other or world.conflict_owner)))
+        if registered:
+            take.update(frozen=True,eligible=not c.verified_turn and not c.name and not declared_other
+                        and not (world and (world.claimed_other or world.conflict_owner)))
         apply_late_label(c,req.turn_id)
         elapsed(c,req.turn_id,'speaker_routing_ms',routing_at)
         emit('speaker',identity='owner' if c.verified_turn else c.identity,
