@@ -5,6 +5,13 @@ let currentSpeakerName='',currentSpeakerKey='';
 const voiceStatus=document.createElement('p');
 voiceStatus.id='call-identity';voiceStatus.hidden=true;voiceStatus.setAttribute('role','status');
 el('guide').after(voiceStatus);
+const liveSpeaker=document.createElement('p');liveSpeaker.id='live-speaker';liveSpeaker.hidden=true;
+liveSpeaker.setAttribute('role','status');el('partial').after(liveSpeaker);
+function clearSpeakerHint(){liveSpeaker.hidden=true;liveSpeaker.textContent='';}
+function paintSpeakerHint(row){
+  liveSpeaker.hidden=false;
+  liveSpeaker.textContent=row.name?'Voix en cours : '+row.name+' ?'+(Number.isFinite(row.score)?' · ressemblance '+Math.max(0,Math.min(100,row.score*100)).toFixed(1)+' %':'')+' · provisoire':'Voix en cours d’analyse · attribution en attente.';
+}
 function paintIdentity(){
   voiceStatus.hidden=!call||!answerReady;
   if(voiceStatus.hidden){voiceStatus.textContent='';return;}
@@ -577,14 +584,19 @@ function pcm64(t){const bytes=pcmBytes(t);let str='';for(let i=0;i<bytes.length;
 function sendMetric(name,ms){if(call)api('metrics',{call_id:call,name,ms},true).catch(()=>{});}
 function openAudioStream(t){
   if(!active(t.stamp))return;
+  paintSpeakerHint({});
   const ws=new WebSocket('ws://'+location.host+'/api/audio');t.ws=ws;
   ws.onopen=()=>{
-    if(!active(t.stamp)){ws.close();return;}
+    if(!active(t.stamp)||(take!==t&&work?.id!==t.id)){ws.close();return;}
     ws.send(JSON.stringify({call_id:call,turn_id:t.id}));pumpAudio(t);
   };
   ws.onmessage=e=>{
     if(!active(t.stamp))return;
     const row=JSON.parse(e.data);
+    if(row.type==='speaker_hint'){
+      if(row.turn_id===t.id&&!t.speakerFinal&&(take===t||work?.id===t.id))paintSpeakerHint(row);
+      return;
+    }
     if(row.type==='transcript'){
       t.partial=row.text;
       if(take===t||work?.id===t.id)el('partial').textContent=row.text;
@@ -604,6 +616,14 @@ async function supervision(){
   if(supervisorBusy||document.hidden)return;supervisorBusy=true;
   try{
     const r=await api('supervision',undefined,true);
+    if(call&&r.call?.id===call){
+      for(const update of r.speaker_updates||[]){
+        const row=el('transcript').querySelector('[data-turn-id="'+CSS.escape(update.turn_id)+'"]');
+        if(row&&update.verified===true&&update.source==='native_full_utterance'){
+          labelSpeaker(row,update.name,true);row.title='Attribution confirmée ensuite pour cet extrait complet ; le dossier actif n’a pas été modifié.';
+        }
+      }
+    }
     const metrics=r.metrics||{}, format=(x)=>x?Math.round(x.p50)+' / '+Math.round(x.p95)+' / '+Math.round(x.p99)+' ms':'Aucune mesure';
     el('metric-first').textContent=format(metrics.speech_end_to_first_sound_ms);
     el('metric-stop').textContent=format(metrics.barge_in_ms);
@@ -729,6 +749,7 @@ async function finishClip(){
         if(!current(stamp,version))continue;
         if(row.type==='sentence')sentence(row);
         if(row.type==='speaker'){
+          t.speakerFinal=true;clearSpeakerHint();
           const nextSpeaker=row.speaker_id||row.identity||'';
           if(currentSpeakerKey&&nextSpeaker!==currentSpeakerKey)hideUnplayedReplies();
           if(row.identity==='guest'&&identity==='owner')el('last-recall').textContent='Aucun';
@@ -736,13 +757,14 @@ async function finishClip(){
           identity=['owner','guest'].includes(row.identity)?row.identity:'pending';paintIdentity();
           labelSpeaker(heardRow,currentSpeakerName,identity==='owner');
         }
-        if(row.type==='transcript'&&row.final){el('partial').textContent='';heardRow=note('Vous',row.text);heardLogged=row.text;}
+        if(row.type==='transcript'&&row.final){el('partial').textContent='';heardRow=note('Vous',row.text);heardRow.dataset.turnId=job.id;heardLogged=row.text;}
         if(row.type==='result')received=row;
         if(row.type==='error'){const e=new Error(row.detail);e.code=row.code;throw e;}
       }
     }
     if(!received)throw new Error('Le dialogue a été interrompu.');
     const r=received;
+    t.speakerFinal=true;clearSpeakerHint();
     await chain;
     if(clip&&current(stamp,version))await Promise.race([clip.finished,ss.done]);
     if(ss){ss.finish();if(speaker===ss)speaker=null;}
@@ -760,7 +782,9 @@ async function finishClip(){
     labelSpeaker(heardRow,r.speaker_name,identity==='owner');
     if(r.enrolled_now===true){el('identity').textContent='Enregistrée chez Basira';if(info)info.migration=false;privacyCopy(false);}
     if(identity==='owner'&&Number.isFinite(r.recall_ms))el('last-recall').textContent=Math.round(r.recall_ms)+' ms';
-    if(typeof r.heard==='string'&&heardLogged!==r.heard)labelSpeaker(note('Vous',r.heard),r.speaker_name,identity==='owner');
+    if(typeof r.heard==='string'&&heardLogged!==r.heard){
+      const row=note('Vous',r.heard);row.dataset.turnId=job.id;labelSpeaker(row,r.speaker_name,identity==='owner');
+    }
     if(typeof r.say==='string'&&!r.stream_spoken)await speakLine(r.say,stamp,version,r.ton,r.segment_id);
     el('partial').textContent='';
     if(current(stamp,version))listen(stamp);
@@ -782,7 +806,7 @@ async function finishClip(){
 function loadPending(){try{const p=JSON.parse(localStorage.getItem(pendingKey));return p&&typeof p.id==='string'&&typeof p.callback==='boolean'?p:null;}catch{return null;}}
 function savePending(p){try{if(p)localStorage.setItem(pendingKey,JSON.stringify(p));else localStorage.removeItem(pendingKey);}catch{}}
 let pending=loadPending(), oldId=pending?.id||null;
-function cancelMedia(){if(take?.ws)take.ws.close();clearPickup();clearTimeout(silenceTimer);silenceTimer=null;generation++;work=null;answerReady=false;answering=false;stopRing();stopSpeech();releaseMic();for(const ctl of waiting)ctl.abort();waiting.clear();clearTimeout(callbackTimer);callbackTimer=null;liveSince=0;}
+function cancelMedia(){clearSpeakerHint();if(take?.ws)take.ws.close();clearPickup();clearTimeout(silenceTimer);silenceTimer=null;generation++;work=null;answerReady=false;answering=false;stopRing();stopSpeech();releaseMic();for(const ctl of waiting)ctl.abort();waiting.clear();clearTimeout(callbackTimer);callbackTimer=null;liveSince=0;}
 function closeUtterances(){heardWaits.length=0;identity='pending';currentSpeakerName='';currentSpeakerKey='';clearJournal();el('last-recall').textContent='Aucun';el('consent').checked=false;purgeConfirm=false;el('forget-info').hidden=true;el('forget-cancel').hidden=true;el('forget').textContent=forgetLabel();}
 async function begin(wasCallback=false){
   if(busy||finishing||(!wasCallback&&state!=='idle')||(wasCallback&&state!=='callback'))return;

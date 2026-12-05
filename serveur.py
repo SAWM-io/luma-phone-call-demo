@@ -129,6 +129,8 @@ class Call:
     fil: FilAppel = field(default_factory=FilAppel)
     private_snapshot: dict = field(default_factory=dict)
     streamed_turns: dict = field(default_factory=dict)
+    voice_takes: dict = field(default_factory=dict)
+    speaker_updates: dict = field(default_factory=dict)
     worlds: MondesAppel = field(default_factory=MondesAppel)
     observations: dict = field(default_factory=dict)
     latest_vector: tuple | None = None
@@ -436,7 +438,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     @app.get("/api/ligne")
     async def line():
-        return {"service":"sawm-appel-vocal-local","version":13}
+        return {"service":"sawm-appel-vocal-local","version":14}
 
     @app.get("/api/status")
     async def status():
@@ -478,6 +480,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             c.owner_profile=''
             c.fil.clear();c.private_snapshot.clear()
             c.streamed_turns.clear()
+            c.voice_takes.clear();c.speaker_updates.clear()
             c.worlds.clear()
             for task in c.observations.values():task.cancel()
             c.observations.clear()
@@ -580,6 +583,18 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         if hasattr(memory,'identify_detail'): return await memory.identify_detail(payload)
         return {'accepted':await memory.identify(payload),'score':None}
 
+    def apply_late_label(c,tid):
+        take=c.voice_takes.get(tid)
+        if not take or not take.get('frozen') or not take.get('eligible'):return
+        if take.get('native_profile')!=c.owner_profile or not c.owner_profile:return
+        if c.fil.relabel_user(tid,'owner',c.contact,verified=True):
+            c.speaker_updates[tid]={'turn_id':tid,'speaker_id':'owner','name':c.contact,
+                'verified':True,'source':'native_full_utterance'}
+            while len(c.speaker_updates)>40:c.speaker_updates.pop(next(iter(c.speaker_updates)))
+            supervision.event('speaker.relabelled',call_id=c.id,turn_id=tid,epoch=c.epoch,
+                              speaker_id='owner',method='Basira',reason='late_receipt')
+        take['eligible']=False
+
     async def qualified_voice(c,payload,profile,tid=None):
         source_epoch=c.epoch
         begun=time.perf_counter()
@@ -589,6 +604,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             state=await memory.readiness()
             if state.get('enrolled') and state.get('profile')==profile and (not c.owner_profile or c.owner_profile==profile):
                 c.owner_profile=profile
+                take=c.voice_takes.get(tid)
+                if take and take['digest']==hashlib.sha256(payload).hexdigest():
+                    take['native_profile']=profile
+                    apply_late_label(c,tid)
                 # A late native receipt improves future local checks. It never switches
                 # current identity or exposes old memories from an obsolete audio sample.
                 anchor(c,payload)
@@ -827,6 +846,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         stamp=time.perf_counter()
         c.verified_turn=False
         clip,voiced=useful_speech(data)
+        c.voice_takes[req.turn_id]={'digest':hashlib.sha256(clip).hexdigest(),'frozen':False,'eligible':False}
+        while len(c.voice_takes)>40:c.voice_takes.pop(next(iter(c.voice_takes)))
         # Streaming previews use sliding excerpts (at most two seconds). They are
         # provisional: route the final turn from its complete useful speech,
         # in parallel with final transcription, instead of an earlier phonetic fragment.
@@ -983,6 +1004,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         shared_followup=c.fil.continues(heard)
         c.fil.user(req.turn_id,c.worlds.active or 'unknown',
                    c.contact if c.verified_turn else c.name or 'Voix non attribuée',heard,verified=c.verified_turn)
+        take=c.voice_takes[req.turn_id];world=c.worlds.guests.get(c.worlds.active)
+        take.update(frozen=True,eligible=not c.verified_turn and not c.name and not declared_other
+                    and not (world and (world.claimed_other or world.conflict_owner)))
+        apply_late_label(c,req.turn_id)
         elapsed(c,req.turn_id,'speaker_routing_ms',routing_at)
         emit('speaker',identity='owner' if c.verified_turn else c.identity,
              name=c.contact if c.verified_turn else c.name,speaker_id=c.worlds.active,
@@ -1329,6 +1354,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         out['trace']=trace.snapshot(call.id) if call else []
         out['trace_write_failures']=trace.write_failures
         out['call_context']=call.fil.snapshot() if call else {}
+        out['speaker_updates']=list(call.speaker_updates.values()) if call and call.phase!='termine' else []
         out['voice_tracking']={**call.voice_tracking,
             'native_pending':any(not t.done() for t in call.native_checks.values())} if call and call.phase!='termine' else {}
         rows=journal.run("SELECT sent,confirmed,COUNT(*) FROM turns WHERE heard!='' GROUP BY sent,confirmed")
@@ -1449,6 +1475,15 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                                     vector=await observe_voice(c,payload,tid)
                                     if call is c and c.phase!='termine' and c.epoch==epoch:
                                         snapshot=track_voice(c,vector,tid,True)
+                                        candidate=snapshot['candidate']
+                                        world=c.worlds.guests.get(candidate)
+                                        name=c.contact if candidate=='owner' else world.name if world else None
+                                        score=next((r['score'] for r in snapshot['candidates'] if r['speaker_id']==candidate),None)
+                                        try:
+                                            await ws.send_json({'type':'speaker_hint','turn_id':tid,
+                                                'speaker_id':candidate,'name':name,'score':score,
+                                                'provisional':True,'margin':snapshot['margin']})
+                                        except (RuntimeError,WebSocketDisconnect):pass
                                         if snapshot['candidate']!='owner' and c.resume_read:
                                             c.resume_read.cancel();c.resume_read=None
                                     return vector

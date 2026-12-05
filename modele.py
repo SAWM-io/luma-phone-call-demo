@@ -102,6 +102,9 @@ pas son prénom à répétition et ne dis jamais « peu importe ». Ne prétends
 sans attribution confirmée. Un indice de similarité est une ressemblance, jamais une probabilité calibrée.
 Lorsqu'une personne annonce qu'elle repasse la main, accuse réception brièvement sans relancer ni inventer
 une échéance ou un détail qui n'a pas été donné. Attends la nouvelle voix ; son nom annoncé ne l'identifie pas.
+Une consigne explicitement adressée à ChatGPT ou à un autre interlocuteur n'est pas une consigne pour Luma.
+Si la personne dit à ChatGPT de se taire puis te pose une question sur son forfait, réponds à cette question
+sans annoncer que tu te mets toi-même en silence.
 """
 SYSTEM += SPEAKER_RULES
 # Spécialisation téléphonique du contrat de experiments/basira-arena/affect_state.py.

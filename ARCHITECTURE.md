@@ -1,4 +1,4 @@
-# Luma real-time architecture · version 13
+# Luma real-time architecture · version 14
 
 ## Data flow
 
@@ -126,3 +126,8 @@ Generated sentences receive opaque server tokens. The browser acknowledges one o
 Current-call follow-ups use the live thread immediately. A private owner cache can survive a handoff for up to 60 seconds, only under the same reverified profile and existing turn-freshness rules. Cache misses may launch profile-guarded recall in the background without blocking that live answer. Explicit historical/date requests still use native retrieval. Speaker changes invalidate active reads and cannot expose their late results to guests.
 
 `TraceAppel` keeps 240 sanitized events across speaker epochs and persists at most two 512 KiB JSONL files with mode 0600. It uses strict metadata allowlists, pseudonymous correlation IDs, bounded buffered I/O, no fsync and nonfatal write failures. Dialogue, recalled text, audio, embeddings and keys are excluded. Timings distinguish embedding work/wait, native verification, memory backend/wait, tools wait, context assembly, model first usable sentence and server first PCM. Export is scoped to the current call; raw source events retain the existing speaker-epoch visibility boundary.
+## Version 14: provisional names and exact late attribution
+
+The existing rolling voice comparison now emits a separate WebSocket `speaker_hint`, containing the turn ID, candidate name, cosine similarity and provisional flag. The browser accepts it only for the current capture/processing turn, ignores hints after final attribution, and clears them at reset/end. Hints never mutate speaker identity, memory scope or personal access. Final transcript rows carry their turn IDs for later correction.
+
+Up to 40 finalized-audio digests and 40 late label updates are retained per call. Eligibility is frozen only after transcription/declaration parsing: the row must still be unnamed, unverified and free of declared-other/identity conflicts. A late successful native receipt must match the entire useful finalized utterance, not a prefix, sliding window or concatenated sample. Early receipts wait for that eligibility decision. A valid correction changes only the corresponding shared-ledger/display label; it does not switch the active caller, rewrite the personal journal or retrieve memories retroactively. Labels and receipts cannot cross call boundaries. Short fragments remain unknown when the evidence is insufficient; overlapping-speaker diarization is not claimed.

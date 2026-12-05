@@ -149,6 +149,20 @@ class FilAppel:
         sentence = self._segments.pop(token)
         self._by_text.pop((sentence.turn_id, sentence.signature), None)
 
+    def relabel_user(self, turn_id, speaker_id, label, verified=False):
+        """Change attribution only for an unnamed, unverified heard utterance.
+
+        The caller must supply native proof for the complete original audio.
+        This changes shared-call labels, never personal records or speech text.
+        """
+        if not verified or not isinstance(speaker_id,str) or not isinstance(label,str):return False
+        for row in self._events:
+            if row['turn_id']!=turn_id or row['role']!='user':continue
+            if row['verified'] or row['label'] not in {'Voix non attribuée','Interlocuteur non attribué'}:return False
+            row.update(speaker_id=speaker_id[:100],label=label[:80],verified=True)
+            return True
+        return False
+
     def propose(self, turn_id, text):
         """Register server-known generated speech; registration does not expose it."""
         text = self._text(text)

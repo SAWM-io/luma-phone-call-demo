@@ -12,6 +12,8 @@ Version 12 adds visible live voice comparisons against the owner and each tempor
 
 Version 13 keeps one attributed live call thread across speaker changes. Each caller can continue what another participant just said, while personal Basira recall and durable writes remain tied to the verified owner. Shared assistant speech enters the thread only after a complete browser playback acknowledgement; cancelled replies are excluded and unplayed captions are redacted on handoff. Current-call follow-ups can proceed while owner recall runs in the background. The console retains call-wide stage timings and offers metadata-only log export.
 
+Version 14 displays provisional speaker names alongside the live transcription while speech is arriving. These hints never grant personal-memory access. A late native receipt may correct an earlier unnamed transcript line only when it verifies that entire finalized utterance under the same call/profile; prefixes, mixed samples and declared-name conflicts cannot do so. Retagging changes the shared display/ledger only, never the active caller or personal journal. Very short or overlapping speech can remain unattributed.
+
 ## What runs continuously
 
 The microphone remains active while Luma speaks. An AudioWorklet applies adaptive speech detection and an echo-reference filter. PCM is sent over a local WebSocket to Apple SpeechAnalyzer, which emits partial transcripts. DeepSeek Flash streams its JSON response; only the spoken-text field reaches synthesis. Kokoro generates sentences ahead of playback, and the browser schedules them on the same AudioContext timeline. Interruption stops queued audio and cancels the obsolete generation and synthesis tasks.

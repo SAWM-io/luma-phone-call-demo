@@ -121,7 +121,7 @@ These are time budgets, not latency promises. The first sentence can play before
 
 ## Upgrade and rollback
 
-Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The launcher recognizes versions 1–12, verifies that the listening process belongs to this exact app and owner, and replaces it with version 13. It preserves the owner profile and private journal. It does not touch the production Basira service. Do not start a second copy against the same profile to perform benchmarks.
+Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The launcher recognizes versions 1–13, verifies that the listening process belongs to this exact app and owner, and replaces it with version 14. It preserves the owner profile and private journal. It does not touch the production Basira service. Do not start a second copy against the same profile to perform benchmarks.
 
 The **Chronologie des traitements** panel and **Télécharger les logs de cet appel** export show metadata-only stage timings across speaker changes. Private rotating files are `trace-appel.jsonl` and `trace-appel.1.jsonl` under the state directory, capped at 512 KiB each with mode 0600. Logging failure increments a diagnostic counter and never stops speech. Do not publish the separate service log or journal as a substitute for this sanitized export.
 

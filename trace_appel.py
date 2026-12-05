@@ -24,6 +24,7 @@ turn.start turn.started turn.done turn.complete turn.cancelled turn.error
 speaker speaker.preview speaker.scores speaker.changed speaker.verified
 speaker.native_receipt speaker.prefetch speaker.conflict speaker.assigned
 speaker.pending speaker.error speaker.native_error
+speaker.relabelled
 memory.query memory.result memory.error memory.prefetch memory.confirmed
 memory.started memory.done memory.wait memory.cache memory.reuse memory.route
 memory.timeout memory.cancelled context.append context.snapshot context.build

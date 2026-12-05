@@ -3,6 +3,7 @@ import asyncio,base64,json,tempfile,unittest,os,threading,time
 from unittest.mock import patch
 from pathlib import Path
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 from serveur import create_app,Journal
 from test_serveur import Memory,Flash,NoContinuity
 from temps_reel import SPEAKER
@@ -134,8 +135,9 @@ class Handoff(unittest.TestCase):
     ws.send_json({'call_id':self.cid,'turn_id':tid})
     for pos in range(0,len(owner),16000):ws.send_bytes(owner[pos:pos+16000])
     ws.send_json({'type':'end'})
-    try:ws.receive_json()
-    except Exception:pass
+    try:
+     while True:ws.receive_json()
+    except WebSocketDisconnect:pass
    # Same turn ID, different final audio: the old positive owner receipt is invalid for it.
    guest=struct.pack('<h',2000)*(3600*16)
    r=self.post('dialogue',call_id=self.cid,turn_id=tid,audio=base64.b64encode(guest).decode()).json()
@@ -197,8 +199,9 @@ class Handoff(unittest.TestCase):
     for pos in range(0,len(pcm),16000):ws.send_bytes(pcm[pos:pos+16000])
     ws.send_json({'type':'end'})
     # Completion closes the WS, making the final transcript available to HTTP.
-    try:ws.receive_json()
-    except Exception:pass
+    try:
+     while True:ws.receive_json()
+    except WebSocketDisconnect:pass
    r=self.post('dialogue',call_id=self.cid,turn_id=tid,audio=base64.b64encode(pcm).decode()).json()
   self.assertEqual(r['speaker_id'],first['speaker_id'])
   self.assertTrue(any(n<90000 for n in observed));self.assertGreaterEqual(observed[-1],90000)
