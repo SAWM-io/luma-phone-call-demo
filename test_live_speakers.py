@@ -47,12 +47,12 @@ class LiveSpeakers(unittest.TestCase):
         LiveTranscription.feeds=[]
         with patch('serveur.TranscriptionFlux',LiveTranscription):
             with self.websocket('live_one') as ws:
-                self.begin(ws,'live_one');ws.send_bytes(fixture.audio(4000,2000))
+                self.begin(ws,'live_one');ws.send_bytes(fixture.audio(4000,1000))
                 first=self.progress(ws)
                 self.assertEqual(len(first),2);self.assertTrue(all(not row['ready'] for row in first))
                 self.assertEqual(self.client.get('/api/supervision').json()['call']['speakers'],[])
-                ws.send_bytes(fixture.audio(4000,2000));ready=self.progress(ws)
-                self.assertTrue(all(row['ready'] and row['reference_ms']==4000 for row in ready))
+                ws.send_bytes(fixture.audio(4000,1000));ready=self.progress(ws)
+                self.assertTrue(all(row['ready'] and row['reference_ms']==2000 for row in ready))
                 self.assertEqual([x['speaker_id'] for x in first],[x['speaker_id'] for x in ready])
                 self.assertEqual((self.model.transcribed,self.model.calls),([],[]))
                 self.assertEqual((self.mem.adds,self.mem.compares,self.mem.reads,self.mem.writes),([],[],[],[]))
@@ -62,7 +62,7 @@ class LiveSpeakers(unittest.TestCase):
                 ws.send_json({'type':'end'})
         calls=len(self.provider.calls);embeddings=len(self.voices.samples)
         self.model.words[2000]='Je m’appelle ChatGPT, je prends le relais.'
-        result=self.turn(fixture.audio(4000,4000),tid='live_one')
+        result=self.turn(fixture.audio(4000,2000),tid='live_one')
         self.assertEqual((len(self.provider.calls),len(self.voices.samples)),(calls,embeddings))
         self.assertEqual([row['speaker_id'] for row in result['separated_transcripts']],[row['speaker_id'] for row in ready])
         self.assertEqual(result['separated_transcripts'][1]['name'],'ChatGPT')

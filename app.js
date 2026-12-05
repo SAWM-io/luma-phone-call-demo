@@ -14,9 +14,12 @@ function paintVoiceProgress(rows){
   voiceProgress.replaceChildren();voiceProgress.hidden=!rows.length;
   for(const [index,row] of rows.slice(0,8).entries()){
     const li=document.createElement('li'),bar=document.createElement('progress');
+    if(row.candidate_id==='owner'&&!row.speaker_id){
+      li.textContent='Profil inscrit · ressemblance détectée, confirmation en cours';voiceProgress.append(li);continue;
+    }
     const ms=Number.isFinite(row.unique_ms)?row.unique_ms:row.reference_ms||0;
-    bar.max=3000;bar.value=Math.min(3000,Math.max(0,ms));
-    const text=(row.name||('Voix '+(index+1)))+' · '+(row.ready?'référence temporaire prête':(ms/1000).toFixed(1)+' / 3 s utiles · collecte en parallèle');
+    bar.max=2000;bar.value=Math.min(2000,Math.max(0,ms));
+    const text=(row.name||('Voix '+(index+1)))+' · '+(row.ready?'référence temporaire prête':(ms/1000).toFixed(1)+' / 2 s utiles · collecte en parallèle');
     const label=document.createElement('span');label.textContent=text;bar.setAttribute('aria-label',text);li.append(label,bar);voiceProgress.append(li);
   }
 }
@@ -47,7 +50,7 @@ function paintSpeakerHint(row){
 function paintIdentity(){
   voiceStatus.hidden=!call||!answerReady;
   if(voiceStatus.hidden){voiceStatus.textContent='';return;}
-  const text=identity==='owner'?'Voix reconnue pour cet appel.':identity==='guest'?(currentSpeakerName?currentSpeakerName+' · nom déclaré, contexte séparé de cet appel.':'Autre voix · contexte séparé de cet appel.'):'Reconnaissance en attente · environ 3 secondes de parole utile, en un ou plusieurs tours.';
+  const text=identity==='owner'?'Voix reconnue pour cet appel.':identity==='guest'?(currentSpeakerName?currentSpeakerName+' · nom déclaré, contexte séparé de cet appel.':'Autre voix · contexte séparé de cet appel.'):'Vérification du profil inscrit en cours · environ 3 secondes de parole utile, en un ou plusieurs tours.';
   if(voiceStatus.textContent!==text)voiceStatus.textContent=text;
 }
 const controls = {idle:'Faire sonner', preparing:'Préparation…', ringing:'Décrocher', opening:'Connexion…',

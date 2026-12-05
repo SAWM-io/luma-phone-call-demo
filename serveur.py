@@ -412,6 +412,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             c.language=value;c.language_source='live_utterance'
             trace.event('language.changed',call_id=c.id,epoch=c.epoch,language=value)
 
+    def repeat_line(c):
+        return 'Could you say that again, please?' if c.language=='en' else 'Vous pouvez répéter, s’il vous plaît ?'
+
     async def transcribe(c,data):
         token=CALL_LANGUAGE.set(c.language)
         try:return await model.transcribe(data)
@@ -644,7 +647,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     @app.get("/api/ligne")
     async def line():
-        return {"service":"sawm-appel-vocal-local","version":18}
+        return {"service":"sawm-appel-vocal-local","version":19}
 
     @app.get("/api/status")
     async def status():
@@ -669,7 +672,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         except Exception:ready=False
         return {'enabled':overlap is not None,'available':ready,'beta':True,
                 'max_speakers':2,'max_seconds':12,'processing':'after_utterance',
-                'background':overlap is not None,'background_window_ms':4000,'background_interval_ms':2000,
+                'background':overlap is not None,'background_window_ms':3000,'background_interval_ms':1000,
                 'last_status':call.overlap_state.get('status') if call else None}
 
     def stop(c):
@@ -1317,7 +1320,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                         CALL_CONTEXT.reset(shared);SPEAKER.reset(speaker)
                         elapsed(c,req.turn_id,'llm_total_ms',begun)
                     active(c.id)
-                else:say='Oui, je vous écoute.'
+                else:say=repeat_line(c)
             finally:
                 # Do not let an uncertain first Allô consume consent or prevent
                 # a subsequent clean take from enrolling a new profile.
@@ -1391,18 +1394,11 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 elapsed(c,req.turn_id,'llm_total_ms',begun)
             active(c.id)
         elif not short_neutral:
+            say=repeat_line(c)
             if state=='overlap':
                 diagnostic['status']='uncertain';diagnostic['reason']='separation_unusable'
-                say='Je n’ai pas pu distinguer clairement les deux interventions. Pouvez-vous reprendre chacun votre tour ?'
             elif len(data)>MAX_SAMPLE:
                 diagnostic['reason']='too_long'
-                say='Cet extrait est trop long pour distinguer les voix de façon fiable. Reprenez chacun votre tour avec une phrase plus courte.'
-            elif len(data)<32000:
-                say='Je vous écoute, reprenez avec une phrase un peu plus complète.'
-            elif state=='unavailable':
-                say='La séparation des voix n’est pas disponible pour cet extrait. Pouvez-vous reprendre chacun votre tour ?'
-            else:
-                say='Je ne distingue pas assez clairement les voix sur cet extrait. Pouvez-vous reprendre chacun votre tour ?'
         c.last_tone=ton
         emit('speaker',identity=c.identity,name=None,speaker_id=None,state='uncertain',recognition=c.recognition)
         return {'heard':heard,'say':say,'ton':ton,'identity':c.identity,'enrolled_now':False,'recall_ms':None,
@@ -1569,7 +1565,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         # the same confidently matched temporary voice world. Never concatenate different speakers.
         if c.identity=='guest' and c.latest_vector is not None and voiced>=35:
             world=c.worlds.guests.get(c.worlds.active)
-            if world:
+            if world and (resemblance(c.latest_vector,[world.anchor]) or 0)>=.70:
                 room=MAX_SAMPLE-len(world.sample)
                 world.sample.extend(clip[:room]);world.voiced+=min(voiced,room//640)
                 if native_checked_this_turn:world.checked_bytes=len(world.sample)
@@ -2252,8 +2248,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                         await helper.feed(msg['bytes'])
                         stream_audio.extend(msg['bytes'])
                         c.live_sessions[tid]['samples']=len(stream_audio)//2
-                        if overlap is not None and len(stream_audio)-last_overlap_scan>=64000:
-                            start=max(0,len(stream_audio)-128000)
+                        if overlap is not None and len(stream_audio)-last_overlap_scan>=32000:
+                            start=max(0,len(stream_audio)-96000)
                             start-=start%2
                             if schedule_live(c,tid,token,bytes(stream_audio[start:]),session['base_ms']+start//32,ws):
                                 last_overlap_scan=len(stream_audio)

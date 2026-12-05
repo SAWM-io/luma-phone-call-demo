@@ -3,6 +3,7 @@ import math
 from continuite_vocale import MATCH, DIFFERENT
 
 MARGIN = .06
+GUEST_MATCH = .66  # Call-local continuity only; persistent owner floor remains .70.
 
 
 def resemblance(vector, references):
@@ -26,10 +27,12 @@ def comparer(vector, owner_refs=(), guests=()):
     ranked=sorted((r for r in rows if not r['identity_conflict'] and not r.get('owner_reference')),key=lambda r:r['score'],reverse=True)
     best=ranked[0] if ranked else None
     margin=best['score']-ranked[1]['score'] if len(ranked)>1 else None
-    match=bool(best and best['score']>=MATCH and (margin is None or margin>=MARGIN))
+    threshold=GUEST_MATCH if best and not best['persistent'] else MATCH
+    match=bool(best and best['score']>=threshold and (margin is None or margin>=MARGIN))
     return {'candidates':sorted(rows,key=lambda r:r['score'],reverse=True),
             'candidate':best['speaker_id'] if match else None,
             'state':'match' if match else 'uncertain',
             'margin':round(margin,4) if margin is not None else None,
-            'match_threshold':MATCH,'different_threshold':DIFFERENT,'margin_threshold':MARGIN,
+            'match_threshold':threshold,'owner_match_threshold':MATCH,'guest_match_threshold':GUEST_MATCH,
+            'different_threshold':DIFFERENT,'margin_threshold':MARGIN,
             'score_kind':'cosine_similarity','calibrated_probability':False}

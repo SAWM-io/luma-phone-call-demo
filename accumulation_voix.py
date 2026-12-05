@@ -7,10 +7,11 @@ import math
 import secrets
 
 MATCH=.70
+GUEST_MATCH=.66
 DIFFERENT=.38
 MARGIN=.06
 MIN_MS=700
-READY_MS=3000
+READY_MS=2000
 MAX_PCM=384000
 
 
@@ -147,7 +148,8 @@ class VoiceAccumulator:
         known=item['known']
         if known=='owner':return 'owner',None
         rows=self._rank(item['vector'])
-        if rows and rows[0][0]>=MATCH and (len(rows)==1 or rows[0][0]-rows[1][0]>=MARGIN):
+        threshold=MATCH if rows and rows[0][1]=='owner' else GUEST_MATCH
+        if rows and rows[0][0]>=threshold and (len(rows)==1 or rows[0][0]-rows[1][0]>=MARGIN):
             identity=rows[0][1]
             if known and identity!=known:return None,'candidate_conflict'
             return identity,None
@@ -168,6 +170,15 @@ class VoiceAccumulator:
 
     def _accept(self,item,identity,turn_id):
         if identity=='owner':return self._update(status='candidate',candidate_id='owner')
+        existing=next((voice for voice in self._voices.values()
+                       if identity in (voice.key,voice.candidate_id)),None)
+        if existing is None and identity in self._candidates:
+            seed_score=_score(item['vector'],self._candidates[identity])
+            if seed_score is None or seed_score<MATCH:
+                # A weak match may label an existing call-local guest. It
+                # cannot seed a new bank canonical from itself and turn its
+                # self-similarity into permission to learn PCM or references.
+                return self._update(status='candidate',candidate_id=identity,reason='reference_match_only')
         seen=self._seen.get(item['digest'])
         voice=self._voices.get(seen) if seen else self._voice(identity,item)
         if voice is None:return self._update(status='rejected',reason='voice_capacity')
@@ -182,7 +193,7 @@ class VoiceAccumulator:
             score=_score(item['vector'],voice.refs)
             own_identity=voice.candidate_id or voice.key
             competitors=[value for value,key in self._rank(item['vector']) if key!=own_identity]
-            if score is not None and score>=MATCH and (not competitors or score-max(competitors)>=MARGIN):
+            if score is not None and score>=GUEST_MATCH and (not competitors or score-max(competitors)>=MARGIN):
                 self._receipts[(turn_id,item['source_digest'])]=voice.key
                 while len(self._receipts)>256:self._receipts.popitem(last=False)
                 return self._update(voice,reason='reference_match_only')

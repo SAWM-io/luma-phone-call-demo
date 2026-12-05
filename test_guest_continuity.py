@@ -149,6 +149,30 @@ class GuestContinuity(unittest.TestCase):
         self.assertEqual(self.voices.scalar_checks, 0)
         self.assertEqual(self.voices.samples.count(2000), 3)
 
+    def test_weak_guest_continuity_cannot_accumulate_pcm_for_native_owner_lookup(self):
+        # A registered owner exists, but this call has no verified owner anchor.
+        # Guest continuity at .67 is useful for dialogue, not strong enough to
+        # concatenate this new PCM with the guest's earlier native-check sample.
+        self.voices.vectors[2100] = (math.sqrt(1-.67**2), .67, 0.)
+        first = self.turn('Je m’appelle ChatGPT, je prends le relais.', 2000, ms=900)
+        self.assertEqual(first['identity'], 'guest')
+        self.assertEqual(first['speaker_name'], 'ChatGPT')
+        self.client.portal.call(asyncio.sleep, .01)
+        before = (len(self.mem.compares), len(self.mem.adds), len(self.mem.reads), len(self.mem.writes))
+        self.assertEqual(before[0], 0)
+        second = self.turn('Je poursuis mon explication avec la même conversation.', 2100, ms=2400)
+        self.client.portal.call(asyncio.sleep, .01)
+        self.assertEqual(second['identity'], 'guest')
+        self.assertEqual(second['speaker_id'], first['speaker_id'])
+        self.assertEqual(second['speaker_name'], 'ChatGPT')
+        self.assertAlmostEqual(second['voice_tracking']['best_score'], .67, places=4)
+        self.assertIsNone(second['voice_tracking']['owner_score'])
+        self.assert_guest_metadata()
+        # 900 + 2400 ms would cross the 3-second native gate if weak PCM were
+        # admitted. It must neither call identify/enroll nor open owner history.
+        self.assertEqual((len(self.mem.compares), len(self.mem.adds), len(self.mem.reads), len(self.mem.writes)), before)
+        self.assertEqual(self.voices.scalar_checks, 0)
+
     def test_slow_near_owner_voice_uses_all_candidates_not_the_owner_shortcut(self):
         self.voices.vectors[2000] = (.6, .8, 0.)
         self.voices.vectors[2100] = (.72, .63, math.sqrt(1-.72**2-.63**2))

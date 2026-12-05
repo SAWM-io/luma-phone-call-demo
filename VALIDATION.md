@@ -1,5 +1,11 @@
 # Validation · 6 December 2026
 
+## Version 19 · faster guest continuity and natural repetition
+
+The same synthetic two-voice fixture becomes ready at three seconds of captured audio with one-second scans and a three-second rolling window, versus the previous four-second observation. Readiness still requires two coherent independent observations, at least 700 ms of new coverage per observation and two seconds of unique useful speech. Guest classification accepts 0.66 cosine similarity while owner/private matching and canonical learning remain 0.70. Margin, ambiguity, replay and owner-alias protections remain enforced. This is not a calibrated identity probability or a human recognition benchmark.
+
+Weak guest matches do not add embeddings, template audio or raw PCM for a later owner-identification check. A regression with a 900 ms guest anchor and a later 2.4-second cosine-0.67 continuation keeps the guest thread without triggering native owner comparison, enrolment or personal recall. French/English tests exercise natural repeat requests across unusable stems, uncertain/unavailable analysis, failed ASR, oversize input and short blank speech; technical diagnostics remain available without being spoken.
+
 ## Version 18 · conversation continuity and French/English
 
 329 Python tests ran in 22.761 seconds with no failures (one optional native-language test skipped in the general run and passed separately). Both full and progressive Chrome suites passed with zero JavaScript errors. New regressions cover unknown → verified owner → unknown context, played versus unplayed replies, shared-entity reuse on explicit callback, fresh private authorization, old playback-token rejection, monotonic event ordering and permanent-end isolation. Language preferences survive voice changes and recent-context rollover; a greeting cannot override an explicit preference.

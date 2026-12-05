@@ -3,7 +3,7 @@ from dataclasses import dataclass,field
 import math
 import secrets
 from continuite_vocale import MATCH, DIFFERENT
-from suivi_voix import MARGIN, resemblance
+from suivi_voix import GUEST_MATCH, MARGIN, resemblance
 
 @dataclass
 class Monde:
@@ -81,7 +81,7 @@ class MondesAppel:
                 owner=resemblance(vector,owner_refs)
                 if not (world.conflict_owner and (self.active==world.key or conflict)):
                     if owner is not None and (other is None or owner>other):other=owner
-                if score>=MATCH and (other is None or score-other>=MARGIN):found=world
+                if score>=GUEST_MATCH and (other is None or score-other>=MARGIN):found=world
         if found is None and vector is None and name and not force_new:
             active=self.guests.get(self.active)
             if active and active.name==name:found=active

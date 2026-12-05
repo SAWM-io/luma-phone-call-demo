@@ -256,7 +256,7 @@ class OverlapDialogue(unittest.TestCase):
         s=self.client.get('/api/status').json()['overlap']
         self.assertTrue(s['enabled']);self.assertTrue(s['beta']);self.assertEqual(s['processing'],'after_utterance')
         self.provider.mode='unavailable'
-        r=self.turn(audio(4000,600));self.assertIn('phrase un peu plus complète',r['say'])
+        r=self.turn(audio(4000,600));self.assertEqual(r['say'],'Vous pouvez répéter, s’il vous plaît ?')
         self.assertNotIn('plusieurs voix',r['say']);self.assertNotIn('deux',r['say'])
         self.assertEqual(self.model.transcribed,[])
 
@@ -289,11 +289,51 @@ class OverlapDialogue(unittest.TestCase):
         for fail in (None,4000):
             self.model.fail_marker=fail
             r=self.turn(audio(4000,600))
-            self.assertEqual((r['heard'],r['say']),('','Oui, je vous écoute.'))
+            self.assertEqual((r['heard'],r['say']),('','Vous pouvez répéter, s’il vous plaît ?'))
             self.assertEqual(r['call_context']['user_events'],0)
             self.assertEqual(r['speaker_state'],'uncertain')
         self.assertEqual(self.model.calls,[]);self.assertEqual(self.voices.samples,[])
         self.assertEqual((self.mem.adds,self.mem.compares,self.mem.reads,self.mem.writes),([],[],[],[]))
+
+    def test_repeat_copy_is_natural_in_both_languages_across_audio_failure_paths(self):
+        cases=(
+            ('uncertain','uncertain',3600,None,None,False,True),
+            ('unavailable','unavailable',3600,None,None,False,True),
+            ('unavailable_short','unavailable',600,None,None,False,True),
+            ('backend_error','overlap',3600,None,None,True,True),
+            ('backend_not_ready','clean',3600,None,None,False,False),
+            ('too_long','clean',13000,None,None,False,True),
+            ('invalid_stems','overlap',3600,[audio(1000)],None,False,True),
+            ('failed_stem_asr','overlap',3600,None,2000,False,True),
+            ('short_blank_asr','uncertain',600,None,None,False,True),
+            ('short_failed_asr','uncertain',600,None,4000,False,True),
+        )
+        for language,expected in (('fr','Vous pouvez répéter, s’il vous plaît ?'),
+                                  ('en','Could you say that again, please?')):
+            if language=='en':
+                self.provider.mode='uncertain';self.provider.ready=True
+                self.provider.fail=False;self.provider.override_tracks=None;self.model.fail_marker=None
+                self.model.words[4000]='Please answer in English for the rest of this call.'
+                self.turn(audio(4000,600))
+            self.model.calls.clear();self.model.transcribed.clear();self.model.words[4000]=''
+            before=(len(self.mem.adds),len(self.mem.compares),len(self.mem.reads),len(self.mem.writes),len(self.voices.samples))
+            for name,mode,duration,tracks,failed_asr,failed_backend,ready in cases:
+                with self.subTest(language=language,failure=name):
+                    self.provider.mode=mode;self.provider.override_tracks=tracks
+                    self.provider.fail=failed_backend;self.provider.ready=ready;self.model.fail_marker=failed_asr
+                    result=self.turn(audio(4000,duration),stream=name=='failed_stem_asr')
+                    self.assertEqual(result['say'],expected)
+                    self.assertEqual(result['heard'],'');self.assertEqual(result['separated_transcripts'],[])
+                    self.assertEqual(result['memory_write'],'temporary');self.assertEqual(result['speaker_state'],'uncertain')
+                    self.assertEqual(self.model.calls,[])
+                    diagnostics=self.client.get('/api/supervision').json()['overlap']['last_analysis']
+                    self.assertEqual(diagnostics['status'],result['overlap']['status'])
+                    self.assertEqual(diagnostics['duration_ms'],duration)
+                    if name=='too_long':self.assertEqual(diagnostics['reason'],'too_long')
+                    if name in {'invalid_stems','failed_stem_asr'}:
+                        self.assertEqual(diagnostics['reason'],'separation_unusable')
+                    self.assertNotIn('PRIVATE_BACKEND_ERROR_MUST_NOT_LEAK',json.dumps(result))
+            self.assertEqual((len(self.mem.adds),len(self.mem.compares),len(self.mem.reads),len(self.mem.writes),len(self.voices.samples)),before)
 
     def test_first_short_pickup_preserves_consent_for_subsequent_clean_enrollment(self):
         self.post('hangup',call_id=self.cid,callback=False);self.mem.profile='';self.new_call()
