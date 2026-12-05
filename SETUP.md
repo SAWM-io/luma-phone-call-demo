@@ -144,7 +144,7 @@ On the phone, let the original speaker be verified, have another consenting spea
 
 ## Experimental two-voice overlap
 
-This opt-in path processes at most two simultaneous voices after each utterance, with a 12-second input limit. It does not connect to Teams and is not a causal streaming separator. Detected mixed/separated speech uses shared call context only; it cannot enroll or authorize personal memory.
+This opt-in path processes at most two simultaneous voices. Version 17 schedules rolling windows during incoming audio and ingests long speech in eight-second chunks; each separator input still has a 12-second limit. It does not connect to Teams and is not a causal streaming separator. Detected mixed/separated speech uses shared call context only; it cannot enroll or authorize personal memory.
 
 Install the pinned models explicitly (about 26 MB). No microphone or conversation is uploaded:
 
@@ -167,3 +167,9 @@ Reuse the local voice environment installed earlier, which includes ONNX Runtime
 ```
 
 Restart Luma after changing this file. `enabled: false` disables the path on restart. The main API environment does not import ONNX Runtime. The console shows activation, provisional tracks and measured model-compute time; this metric excludes speech capture, final transcription, model reply and voice playback. Similar voices, room acoustics, quiet participants or more than two voices can still yield an uncertain result. Test with your intended microphones before relying on meeting attribution.
+
+### Shared call memory
+
+Add `"call_memory": true` to the same private configuration to enable asynchronous call-scoped Cloud Basira storage, using the existing official SDK credentials. Without this option, per-speaker threads remain local and temporary. No audio, voice vector or owner profile is written by this adapter. Only heard words and actually played assistant sentences enter its private bounded outbox; accepted jobs and confirmed jobs are shown separately. Recall evidence must validate its entity, integrity and original signed attribution. It never authorizes personal memory.
+
+The call registry and text outbox live under `~/Library/Application Support/SAWM/Appel local/call-memory`, with private permissions. Access expires after 48 hours; this is **not remote deletion**. Explicit forget requests only the registered call entities and reports unconfirmed deletion if the API key lacks `memory:purge`. It never expands key grants or purges an entire space. The current test key confirmed writes/recall but denied this entity purge; do not describe those test events as remotely deleted. A production account needs an agreed retention policy and a suitable entity-scoped purge grant.

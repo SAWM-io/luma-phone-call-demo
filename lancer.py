@@ -24,6 +24,9 @@ def service_environment():
             config=json.loads(path.read_text())
             if not isinstance(config,dict) or type(config.get('enabled')) is not bool:raise ValueError()
             env['LUMA_OVERLAP_ENABLED']='1' if config['enabled'] else '0'
+            if 'call_memory' in config:
+                if type(config['call_memory']) is not bool:raise ValueError()
+                env['LUMA_CALL_MEMORY_ENABLED']='1' if config['call_memory'] else '0'
             for key,variable in (('model_dir','LUMA_OVERLAP_DIR'),('python','LUMA_OVERLAP_PYTHON'),('runtime','LUMA_OVERLAP_RUNTIME')):
                 value=config.get(key)
                 if value is not None:
@@ -69,9 +72,9 @@ def start():
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (STATE / "lancement.lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        if version() in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15):
+        if version() in range(1,17):
             retire_ancienne_version()
-        if version()!=16:
+        if version()!=17:
             log = STATE / "service.log"
             fd = os.open(log, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
             with os.fdopen(fd,"ab") as out:
@@ -79,7 +82,7 @@ def start():
                     "--host","127.0.0.1","--port",str(PORT),"--no-access-log","--log-level","warning"],
                     stdin=subprocess.DEVNULL, stdout=out, stderr=out, cwd=HERE, start_new_session=True,env=environment)
             for _ in range(80):
-                if version()==16:
+                if version()==17:
                     break
                 if child.poll() is not None:
                     raise SystemExit(f"Impossible d’ouvrir la ligne. Voir {log}")
@@ -88,7 +91,7 @@ def start():
                 raise SystemExit(f"La ligne tarde à répondre. Voir {log}")
     if "--sans-fenetre" not in sys.argv:
         chrome = Path("/Applications/Google Chrome.app")
-        cmd = ["/usr/bin/open", "-a", str(chrome), URL+"/?v=16"] if chrome.exists() else ["/usr/bin/open",URL+"/?v=16"]
+        cmd = ["/usr/bin/open", "-a", str(chrome), URL+"/?v=17"] if chrome.exists() else ["/usr/bin/open",URL+"/?v=17"]
         subprocess.run(cmd, check=True)
     print(URL, flush=True)
 

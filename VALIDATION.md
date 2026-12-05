@@ -1,5 +1,19 @@
 # Validation · 5 December 2026
 
+## Version 17 · progressive voice fragments and shared threads
+
+The actual local separator and WeSpeaker were exercised with the existing 5.837-second synthetic Thomas/Amélie mixture. Rolling windows follow the live controller schedule (0–2 s, 0–4 s, 2–5.837 s), with later source order deliberately reversed. Distinct voiced intervals are unioned, so overlapping windows and exact replays cannot inflate enrolment duration. Both temporary voices reached the three-second/two-observation readiness threshold after the second window, at four seconds of captured audio. With Thomas supplied as an owner reference, only the other voice acquired a temporary bank reference; the owner candidate added no bank audio or reference. These are synthetic continuity observations, not human recognition accuracy measurements. See [the audio-model receipt](essais/accumulation-v17.json).
+
+A real Cloud Basira test wrote two explicitly synthetic shared-call events to a dedicated call entity, with no owner voice/profile involvement. Both jobs were confirmed after 5,011 ms; native recall took 891 ms and returned two complete validated, correctly attributed envelopes. Duplicate/unusable evidence was skipped. The entity-scoped cleanup request received `403 scope_denied` because the configured key lacks `memory:purge`; the local scope was closed, and remote deletion is **not confirmed**. No grants were changed. See [the call-memory receipt](essais/memoire-appel-v17.json).
+
+The new headless Chrome capture test feeds original PCM through the actual browser VAD. Two eight-second chunks are ingested while the microphone remains active, including a deliberately stalled first ingestion. A reply waits for both chunks; clean and separated captions remain provisional, and progress from a previous call is ignored. This test makes no external API calls and does not use a physical microphone.
+
+297 Python tests passed in 21.377 seconds. The full Chrome regression also passed with zero JavaScript errors, including duplex audio, echo rejection, interruptions, speaker handoff, callback, recall, purge and migration. These browser paths use simulated services and a simulated microphone.
+
+An isolated full API probe additionally used actual rolling separation, WeSpeaker, Apple final ASR and one real DeepSeek Flash response. Both voices became ready at four seconds, retained their IDs through final ingestion and contributed separate quoted threads to the actual model prompt. Final ingestion took 757 ms and the shared-context Flash reply took 900 ms, excluding audio acquisition and TTS. The reply distinguished the calendar proposal from the contract-renewal question. All personal-memory operations remained zero. The first attempt produced no final separated rows and stopped before Flash; a second attempt passed, so this is not a reliability guarantee.
+
+The local per-speaker context retains bounded literal quotes and topic words beyond the recent shared transcript. Native shared-call recall runs in parallel and supplies only validated call-scoped evidence when available; the first response does not wait for a cold remote lookup. None of these observations guarantees immediate recognition, intelligibility of very quiet/overlapping speech, three simultaneous voices, Teams capture or a complete subsecond voice response.
+
 ## Scope and reproducibility
 
 This update was tested on the existing Apple Silicon Mac with macOS French speech models, Python 3.14, Chrome, local Kokoro, the official Basira test API and DeepSeek Flash. Real-provider experiments used an isolated synthetic-voice profile, never the owner's voiceprint. The owner's private state was backed up before local deployment and was not replaced.

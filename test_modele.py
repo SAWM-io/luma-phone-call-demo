@@ -13,6 +13,25 @@ from expression import Replique, TONS, avis_valide, contexte_experience, refus_n
 from voix_luma import TONS as PROFILS_VOCAUX
 
 class ModeleTest(unittest.IsolatedAsyncioTestCase):
+    async def test_shared_voice_threads_and_native_call_proofs_remain_distinct(self):
+        from temps_reel import CALL_THREADS, CALL_EVIDENCE
+        threads=[{'speaker_id':'speaker_live_demo','label':'Invitée','provisional':True,
+                  'scope':'call/shared','quotes':[{'text':'Je propose vendredi pour le Luxembourg.'}]}]
+        evidence=[{'origin':'basira_call','text':'Mardi a été proposé par une autre voix.',
+                   'identity_authorization':False,'speaker_id':'speaker_live_other'}]
+        def endpoint(key,path,payload):
+            data=json.loads(payload['messages'][-1]['content'])
+            self.assertEqual(data['fils_par_interlocuteur'],threads)
+            self.assertEqual(data['rappels_appel_partage'],evidence)
+            self.assertEqual(data['souvenirs'],[])
+            return {'choices':[{'message':{'content':'{"ton":"pose","texte":"Vous proposiez vendredi."}'}}]}
+        a=CALL_THREADS.set(tuple(threads));b=CALL_EVIDENCE.set(tuple(evidence))
+        try:
+            with patch.object(modele,'_api',side_effect=endpoint),patch.object(modele,'_key',return_value='test'):
+                result=await modele.Modele().expression([], 'Quelle date proposais-je ?', [],False,guest=True)
+            self.assertIn('vendredi',result.texte)
+        finally:CALL_EVIDENCE.reset(b);CALL_THREADS.reset(a)
+
     async def test_returning_guest_is_not_marked_as_a_new_introduction(self):
         from temps_reel import SPEAKER
         def endpoint(key,path,payload):

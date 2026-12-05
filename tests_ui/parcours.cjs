@@ -414,8 +414,8 @@ async function main(){
     result.reponse_silencieuse_conservee_apres_bruit=true;
 
     await click('#cut');await state('callback');await click('#end');await state('idle');await pause(4100);assert.equal(num,3);
-    await page.locator('summary').click();await click('#forget');await click('#forget');await until(()=>!enrolled,'purge');result.fin_definitive=true;result.purge_confirmee=true;
-    migration=true;await page.reload();await state('idle');await page.locator('summary').click();
+    await page.getByText('Services et empreinte vocale',{exact:true}).click();await click('#forget');await click('#forget');await until(()=>!enrolled,'purge');result.fin_definitive=true;result.purge_confirmee=true;
+    migration=true;await page.reload();await state('idle');await page.getByText('Services et empreinte vocale',{exact:true}).click();
     assert.equal(await page.locator('#identity').innerText(),'Sur ce Mac · transfert à confirmer');
     assert.equal(await page.locator('#forget').innerText(),'Supprimer mon empreinte de ce Mac');
     await click('#main-action');await state('ringing');assert.ok(await page.locator('#main-action').isDisabled());

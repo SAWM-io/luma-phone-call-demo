@@ -7,7 +7,36 @@ voiceStatus.id='call-identity';voiceStatus.hidden=true;voiceStatus.setAttribute(
 el('guide').after(voiceStatus);
 const liveSpeaker=document.createElement('p');liveSpeaker.id='live-speaker';liveSpeaker.hidden=true;
 liveSpeaker.setAttribute('role','status');el('partial').after(liveSpeaker);
+const voiceProgress=document.createElement('ul');voiceProgress.id='voice-progress';voiceProgress.hidden=true;
+voiceProgress.setAttribute('aria-label','Construction des références vocales');liveSpeaker.after(voiceProgress);
+function paintVoiceProgress(rows){
+  if(!Array.isArray(rows))return;
+  voiceProgress.replaceChildren();voiceProgress.hidden=!rows.length;
+  for(const [index,row] of rows.slice(0,8).entries()){
+    const li=document.createElement('li'),bar=document.createElement('progress');
+    const ms=Number.isFinite(row.unique_ms)?row.unique_ms:row.reference_ms||0;
+    bar.max=3000;bar.value=Math.min(3000,Math.max(0,ms));
+    const text=(row.name||('Voix '+(index+1)))+' · '+(row.ready?'référence temporaire prête':(ms/1000).toFixed(1)+' / 3 s utiles · collecte en parallèle');
+    const label=document.createElement('span');label.textContent=text;bar.setAttribute('aria-label',text);li.append(label,bar);voiceProgress.append(li);
+  }
+}
 function clearSpeakerHint(){liveSpeaker.hidden=true;liveSpeaker.textContent='';}
+function paintCallThreads(threads,memory){
+  const box=el('call-threads');box.replaceChildren();
+  for(const thread of (Array.isArray(threads)?threads:[]).slice(0,9)){
+    const section=document.createElement('section'),title=document.createElement('h4'),quotes=document.createElement('ul');
+    title.textContent=(thread.label||thread.name||'Voix non attribuée')+(thread.provisional?' · attribution provisoire':'');
+    for(const quote of (thread.quotes||[]).slice(-4)){
+      const li=document.createElement('li');li.textContent=typeof quote==='string'?quote:quote.text||'';quotes.append(li);
+    }
+    section.append(title,quotes);box.append(section);
+  }
+  const m=memory||{};
+  el('shared-memory-state').textContent=!call?'Aucun appel actif.':!m.enabled?'Fils de cet appel sur ce Mac.':
+    'Basira · '+(m.queued||0)+' en file · '+(m.accepted||0)+' reçus · '+(m.confirmed||0)+' confirmés'+
+    (m.recall_verified?' · '+m.recall_verified+' passages rappelés et vérifiés':'')+
+    (m.last_error?' · synchronisation à vérifier':'');
+}
 function paintSpeakerHint(row){
   liveSpeaker.hidden=false;
   liveSpeaker.textContent=row.name?'Voix en cours : '+row.name+' ?'+(Number.isFinite(row.score)?' · ressemblance '+Math.max(0,Math.min(100,row.score*100)).toFixed(1)+' %':'')+' · provisoire':'Voix en cours d’analyse · attribution en attente.';
@@ -68,7 +97,7 @@ function showOverlap(status){
   const line=el('overlap-status');line.hidden=!enabled;
   if(!enabled)return;
   const latest=status.last_analysis||status;
-  line.textContent=latest.track_count===2?'Deux pistes vocales séparées · attributions provisoires':latest.status==='overlap'?'Deux voix détectées · séparation en cours de vérification':latest.status==='uncertain'?'Attribution des voix incertaine · aucun dossier personnel utilisé':latest.status==='unavailable'||status.available===false?'Analyse des voix simultanées indisponible':'Analyse de deux voix activée · par extraits de 12 secondes maximum';
+  line.textContent=latest.track_count===2?'Deux pistes vocales séparées · attributions provisoires':latest.status==='overlap'?'Deux voix détectées · séparation en cours de vérification':latest.status==='uncertain'?'Attribution des voix incertaine · aucun dossier personnel utilisé':latest.status==='unavailable'||status.available===false?'Analyse des voix simultanées indisponible':'Analyse des voix en parallèle · collecte continue par extraits';
   el('metric-overlap').textContent=(latest.track_count===2?'2 pistes provisoires':latest.status||'Prêt')+(Number.isFinite(latest.compute_ms)?' · '+Math.round(latest.compute_ms)+' ms de calcul':'');
 }
 function separatedRows(items){
@@ -82,6 +111,16 @@ function separatedRows(items){
     row.title='Transcription issue d’une séparation automatique ; voix et texte à vérifier. Aucun dossier personnel ouvert.';
   }
   el('partial').textContent='';clearSpeakerHint();return true;
+}
+function capturedRows(items){
+  if(!Array.isArray(items)||!items.length||items.length>2)return false;
+  if(items.some(item=>item?.verified!==false||!['separated_audio','live_audio'].includes(item.recognition)||typeof item.text!=='string'||typeof item.turn_id!=='string'))return false;
+  for(const item of items){
+    if(el('transcript').querySelector('[data-turn-id="'+CSS.escape(item.turn_id)+'"]'))continue;
+    const row=note('Vous',item.text);row.dataset.turnId=item.turn_id;row.dataset.source=item.recognition;
+    labelSpeaker(row,item.name,false,'separated_audio');
+  }
+  return true;
 }
 function hideUnplayedReplies(){
   for(const row of el('transcript').children){
@@ -569,7 +608,12 @@ function onSound(mic,ref){
   if(t.confirmed)pumpAudio(t);
   const hesitant=/\b(euh|hmm|hum|attends?|alors|donc)\s*[,.…]?$/i.test(t.partial||'');
   const endPause=hesitant?1.05:t.voice<.42?0.60:Math.max(.48,Math.min(.90,t.longestPause+.20));
-  if(t.confirmed&&answerReady&&(t.n/t.rate>=18||t.sil>=endPause))finishClip();
+  if(voiced)lastHumanAudio=performance.now();
+  if(t.confirmed&&answerReady){
+    if(t.sil>=endPause)finishClip();
+    else if(info?.overlap?.enabled&&t.n/t.rate>=8)ingestClip();
+    else if(t.n/t.rate>=18)finishClip();
+  }
 }
 function setDuck(t,enabled){
   if(!!t.ducked===enabled)return;
@@ -616,6 +660,10 @@ function openAudioStream(t){
   ws.onmessage=e=>{
     if(!active(t.stamp))return;
     const row=JSON.parse(e.data);
+    if(row.type==='speaker_progress'){
+      if(!row.call_id||row.call_id===call)paintVoiceProgress(row.items);
+      return;
+    }
     if(row.type==='speaker_hint'){
       if(row.turn_id===t.id&&!t.speakerFinal&&(take===t||work?.id===t.id))paintSpeakerHint(row);
       return;
@@ -639,6 +687,8 @@ async function supervision(){
   if(supervisorBusy||document.hidden)return;supervisorBusy=true;
   try{
     const r=await api('supervision',undefined,true);
+    if(!r.call||r.call.id===call)paintVoiceProgress(r.voice_progress||r.live_speakers?.progress||[]);
+    if(!r.call||r.call.id===call)paintCallThreads(r.call_threads,r.call_memory);
     showOverlap(r.overlap);
     if(call&&r.call?.id===call){
       for(const update of r.speaker_updates||[]){
@@ -647,6 +697,8 @@ async function supervision(){
           labelSpeaker(row,update.name,true);row.title='Attribution confirmée ensuite pour cet extrait complet ; le dossier actif n’a pas été modifié.';
         }else if(row&&update.verified===false&&update.source==='local_full_utterance'&&update.recognition==='local_guest'){
           labelSpeaker(row,update.name,false,'local_guest');row.title='Voix invitée retrouvée pour cet extrait complet, uniquement dans cet appel ; aucun dossier privé ouvert.';
+        }else if(row&&update.verified===false&&update.source==='stable_guest_name'&&update.speaker_id?.startsWith('speaker_live_')){
+          labelSpeaker(row,update.name,false,'separated_audio');row.title='Nom déclaré associé à cette référence temporaire ; attribution provisoire dans cet appel.';
         }
       }
     }
@@ -705,10 +757,55 @@ async function supervision(){
   }catch{}finally{supervisorBusy=false;}
 }
 setInterval(supervision,1200);void supervision();
+const captureJobs=new Set();let pendingCapturedReply=false,captureReplyTimer=null,captureResponding=false,lastHumanAudio=0;
+function captureTail(stamp){
+  clearTimeout(captureReplyTimer);
+  captureReplyTimer=setTimeout(()=>{
+    if(!active(stamp)||!pendingCapturedReply)return;
+    if(take?.confirmed||performance.now()-lastHumanAudio<750){captureTail(stamp);return;}
+    void respondToCaptured(stamp);
+  },800);
+}
+function ingestClip(){
+  const t=take;if(!t?.confirmed||!answerReady||!active(t.stamp))return false;
+  const stamp=t.stamp,id=call,ctl=new AbortController();waiting.add(ctl);
+  pumpAudio(t);if(t.ws?.readyState===WebSocket.OPEN)t.ws.send(JSON.stringify({type:'end'}));else t.ws?.close();
+  const body={call_id:id,turn_id:t.id,audio:pcm64(t),interruption:false};
+  arm(stamp);pendingCapturedReply=true;captureTail(stamp);
+  const job=(async()=>{
+    try{
+      const response=await request('listen',body,ctl.signal),r=await response.json();
+      if(!active(stamp)||call!==id)return;
+      capturedRows(r.separated_transcripts);paintVoiceProgress(r.voice_progress||[]);
+      if(r.overlap)showOverlap(r.overlap);
+    }catch(error){if(error.name!=='AbortError'&&active(stamp))note('Ligne','Un extrait n’a pas pu être traité. Merci de reprendre ce passage.');}
+    finally{waiting.delete(ctl);captureJobs.delete(job);}
+  })();captureJobs.add(job);
+  if(captureJobs.size>=9){releaseMic();paint('muted','Le traitement a pris du retard. Les extraits reçus restent en cours ; réactivez ensuite le microphone.');}
+  return true;
+}
+async function respondToCaptured(stamp){
+  if(captureResponding||work||!pendingCapturedReply||!active(stamp))return;
+  captureResponding=true;
+  const version=++generation,id=call,job={id:crypto.randomUUID(),ctl:new AbortController()};
+  work=job;waiting.add(job.ctl);
+  try{
+    await Promise.allSettled([...captureJobs]);
+    if(!current(stamp,version)||take?.confirmed){if(work===job)work=null;captureTail(stamp);return;}
+    pendingCapturedReply=false;paint('processing','Luma reprend le fil…');
+    const response=await request('respond',{call_id:id,turn_id:job.id},job.ctl.signal),r=await response.json();
+    if(!current(stamp,version)||work!==job)return;
+    work=null;identity='pending';currentSpeakerName='';currentSpeakerKey='';paintIdentity();
+    if(r.say)await speakLine(r.say,stamp,version,r.ton,r.segment_id);
+    if(current(stamp,version))listen(stamp);
+  }catch(error){if(error.name!=='AbortError'&&current(stamp,version)){note('Ligne','Le fil est conservé, mais cette réponse n’a pas abouti.');listen(stamp);}}
+  finally{captureResponding=false;waiting.delete(job.ctl);if(work===job)work=null;}
+}
 async function finishClip(){
   const t=take;if(!t||!answerReady)return;
   if(!t.confirmed){el('guide').textContent='À vous, je vous écoute.';return;}
   const stamp=t.stamp,id=call,version=++generation;
+  pendingCapturedReply=false;clearTimeout(captureReplyTimer);
   const job={id:t.id,ctl:new AbortController()};work=job;
   const endedAt=performance.now()-t.sil*1000;
   pumpAudio(t);if(t.ws?.readyState===WebSocket.OPEN)t.ws.send(JSON.stringify({type:"end"}));else t.ws?.close();
@@ -763,6 +860,8 @@ async function finishClip(){
         }catch(e){if(e.name!=='AbortError'&&current(stamp,version))note('Ligne','La lecture audio a été interrompue ; la réponse reste affichée.');}
       });
     }
+    await Promise.allSettled([...captureJobs]);
+    if(!current(stamp,version)||work!==job)return;
     const response=await request('dialogue/stream',body,job.ctl.signal);
     const reader=response.body.getReader(),decoder=new TextDecoder();let pendingText='';
     while(true){
@@ -839,8 +938,8 @@ async function finishClip(){
 function loadPending(){try{const p=JSON.parse(localStorage.getItem(pendingKey));return p&&typeof p.id==='string'&&typeof p.callback==='boolean'?p:null;}catch{return null;}}
 function savePending(p){try{if(p)localStorage.setItem(pendingKey,JSON.stringify(p));else localStorage.removeItem(pendingKey);}catch{}}
 let pending=loadPending(), oldId=pending?.id||null;
-function cancelMedia(){clearSpeakerHint();if(take?.ws)take.ws.close();clearPickup();clearTimeout(silenceTimer);silenceTimer=null;generation++;work=null;answerReady=false;answering=false;stopRing();stopSpeech();releaseMic();for(const ctl of waiting)ctl.abort();waiting.clear();clearTimeout(callbackTimer);callbackTimer=null;liveSince=0;}
-function closeUtterances(){heardWaits.length=0;identity='pending';currentSpeakerName='';currentSpeakerKey='';clearJournal();el('last-recall').textContent='Aucun';el('consent').checked=false;purgeConfirm=false;el('forget-info').hidden=true;el('forget-cancel').hidden=true;el('forget').textContent=forgetLabel();}
+function cancelMedia(){clearSpeakerHint();clearTimeout(captureReplyTimer);pendingCapturedReply=false;captureResponding=false;captureJobs.clear();voiceProgress.replaceChildren();voiceProgress.hidden=true;if(take?.ws)take.ws.close();clearPickup();clearTimeout(silenceTimer);silenceTimer=null;generation++;work=null;answerReady=false;answering=false;stopRing();stopSpeech();releaseMic();for(const ctl of waiting)ctl.abort();waiting.clear();clearTimeout(callbackTimer);callbackTimer=null;liveSince=0;}
+function closeUtterances(){heardWaits.length=0;identity='pending';currentSpeakerName='';currentSpeakerKey='';clearJournal();paintCallThreads([],{});el('last-recall').textContent='Aucun';el('consent').checked=false;purgeConfirm=false;el('forget-info').hidden=true;el('forget-cancel').hidden=true;el('forget').textContent=forgetLabel();}
 async function begin(wasCallback=false){
   if(busy||finishing||(!wasCallback&&state!=='idle')||(wasCallback&&state!=='callback'))return;
   const stamp=++seq;busy=true;call=null;cancelMedia();closeUtterances();paint('preparing',wasCallback?'Luma rappelle sur votre ligne locale…':'Ouverture de la ligne locale…');
@@ -935,7 +1034,12 @@ async function forget(){
   if(!['idle','unavailable'].includes(state)||finishing||!mayForget())return;
   if(!purgeConfirm){purgeConfirm=true;el('forget-info').hidden=false;el('forget-cancel').hidden=false;el('forget').textContent='Confirmer le retrait';return;}
   el('forget').disabled=true;
-  try{await api('forget',{},true);closeUtterances();await refresh();el('guide').textContent='Empreinte retirée. La copie locale est effacée.';}
+  try{
+    const r=await api('forget',{},true);closeUtterances();await refresh();
+    el('guide').textContent=r.ok===false||r.call_memory?.failed?
+      'Empreinte retirée et copie locale effacée. La suppression des échanges partagés dans Basira n’est pas confirmée.':
+      'Empreinte retirée. La copie locale est effacée.';
+  }
   catch(e){el('guide').textContent=errText(e);el('forget').disabled=false;}
 }
 el('main-action').addEventListener('click',()=>{

@@ -232,7 +232,11 @@ class OverlapDialogue(unittest.TestCase):
                     try:ws.receive_json()
                     except WebSocketDisconnect:break
         self.client.portal.call(asyncio.sleep,.01)
-        self.assertEqual((len(self.mem.compares),len(self.mem.reads),len(self.mem.writes),len(self.voices.samples)),before)
+        self.assertEqual((len(self.mem.compares),len(self.mem.reads),len(self.mem.writes)),before[:3])
+        # Background comparison may now inspect quality-separated stems. The
+        # original mixed stream must never be embedded or sent to Basira.
+        self.assertTrue(all(marker in {1000,2000} for marker in self.voices.samples[before[3]:]))
+        self.assertNotIn(4000,self.voices.samples[before[3]:])
 
     def test_late_analysis_after_hangup_cannot_touch_a_new_call(self):
         self.provider.gate=threading.Event();self.provider.ignore_cancel=True

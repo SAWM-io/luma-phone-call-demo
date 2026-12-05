@@ -99,6 +99,9 @@ class FilAppel:
 
     def clear(self):
         self._events = []
+        self._threads = OrderedDict()
+        self._speaker_names = {}
+        self.on_event = None
         self._segments = OrderedDict()
         self._by_text = {}
         # Turn metadata is not evicted. At capacity, new turn registrations are
@@ -123,10 +126,73 @@ class FilAppel:
     def _append(self, event):
         self._events.append(event)
         self._events.sort(key=lambda row: row['sequence'])
+        if event['role']=='user':
+            key=event['speaker_id']
+            if key not in self._threads:self._threads[key]=[]
+            self._threads[key].append(dict(event))
+            self._threads.move_to_end(key)
+            self._threads[key]=self._threads[key][-24:]
+            while sum(len(r['text']) for r in self._threads[key])>8000:self._threads[key].pop(0)
+            while len(self._threads)>9:
+                old,_=self._threads.popitem(last=False);self._speaker_names.pop(old,None)
         while (len(self._events) > self.max_events or
                sum(len(row['text']) for row in self._events) > self.max_chars):
             self._events.pop(0)
             self._trimmed += 1
+        if self.on_event is not None:
+            try:self.on_event(dict(event))
+            except Exception:pass
+
+    def name_speaker(self,speaker_id,label):
+        """Apply a declared name to one stable temporary voice, never owner proof."""
+        if (not isinstance(speaker_id,str) or not speaker_id.startswith('speaker_live_')
+                or not isinstance(label,str) or not label.strip()):return []
+        self._speaker_names[speaker_id]=label.strip()[:80]
+        changed=[]
+        for rows in (self._events,*self._threads.values()):
+            for row in rows:
+                if row['role']=='user' and row['speaker_id']==speaker_id and not row['verified']:
+                    row['label']=label.strip()[:80]
+                    if row['turn_id'] not in changed:changed.append(row['turn_id'])
+        return changed
+
+    def threads(self,query='',exclude_turn=None,max_speakers=9,max_quotes=4):
+        """Quoted call facts only: no inferred personal profile or invented summary."""
+        terms=_terms(query) if isinstance(query,str) else set()
+        out=[]
+        for key,rows in self._threads.items():
+            heard=[r for r in rows if r['turn_id']!=exclude_turn]
+            if not heard:continue
+            recent=heard[-max_quotes:]
+            ranked=sorted(heard,key=lambda r:(len(terms&_terms(r['text'])),r['sequence']),reverse=True)
+            selected=[]
+            for row in (ranked[:max_quotes] if terms else recent):
+                if row not in selected:selected.append(row)
+            selected.sort(key=lambda r:r['sequence'])
+            keywords={}
+            for row in heard:
+                for word in _terms(row['text']):keywords[word]=keywords.get(word,0)+1
+            out.append({'speaker_id':key,'label':self._speaker_names.get(key,heard[-1]['label']),
+                        'topics':sorted(keywords,key=lambda w:(-keywords[w],w))[:8],
+                        'quotes':[dict(r) for r in selected],
+                        'scope':'call/shared','provisional':not any(r['verified'] for r in heard)})
+        count=max(0,min(max_speakers,9))
+        return out[-count:] if count else []
+
+    def _retag_thread(self,turn_id,speaker_id,label,verified,recognition=None):
+        target=None
+        for key,rows in list(self._threads.items()):
+            for row in list(rows):
+                if row['turn_id']==turn_id:
+                    rows.remove(row);target=dict(row)
+            if not rows:self._threads.pop(key,None)
+        if target is not None:
+            target.update(speaker_id=speaker_id,label=label,verified=verified)
+            if recognition:target['recognition']=recognition
+            rows=self._threads.setdefault(speaker_id,[]);rows.append(target)
+            rows.sort(key=lambda r:r['sequence'])
+            self._threads[speaker_id]=rows[-24:]
+            while len(self._threads)>9:self._threads.popitem(last=False)
 
     def bind_audio(self, turn_id, digest):
         """Keep the first finalized audio identity for the lifetime of this turn."""
@@ -168,6 +234,7 @@ class FilAppel:
             if row['turn_id']!=turn_id or row['role']!='user':continue
             if row['verified'] or row['label'] not in {'Voix non attribuée','Interlocuteur non attribué'}:return False
             row.update(speaker_id=speaker_id[:100],label=label[:80],verified=True)
+            self._retag_thread(turn_id,speaker_id[:100],label[:80],True)
             return True
         return False
 
@@ -178,6 +245,7 @@ class FilAppel:
             if row['turn_id']!=turn_id or row['role']!='user':continue
             if row['verified'] or row['label'] not in {'Voix non attribuée','Interlocuteur non attribué'}:return False
             row.update(speaker_id=speaker_id[:100],label=label[:80],verified=False,recognition='local_guest')
+            self._retag_thread(turn_id,speaker_id[:100],label[:80],False,'local_guest')
             return True
         return False
 

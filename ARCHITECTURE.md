@@ -1,4 +1,4 @@
-# Luma real-time architecture · version 16
+# Luma real-time architecture · version 17
 
 ## Data flow
 
@@ -8,6 +8,17 @@ flowchart LR
   VAD --> WS[Local WebSocket PCM]
   WS --> STT[Apple streaming STT]
   WS --> Speaker[Anticipatory speaker verification]
+  WS --> Windows[Rolling original-audio windows]
+  Windows --> Separate[Guarded two-voice separation]
+  Separate --> Bank[Coherent call-local voice fragments]
+  Bank --> Threads[Bounded per-speaker quoted threads]
+  VAD --> Ingest[Eight-second continuous ingestion]
+  Ingest --> Threads
+  Threads --> Model
+  Threads --> SharedQueue[Heard / played call outbox]
+  SharedQueue --> SharedBasira[Separate Basira call entity]
+  SharedBasira --> SharedProof[Validated background shared recall]
+  SharedProof --> Model
   STT --> Router[Call / turn / speaker epoch]
   Speaker --> Gate[Private-context gate]
   Router --> L1[Live context]
@@ -29,6 +40,10 @@ flowchart LR
   Queue --> Basira[Official Basira SDK]
   Basira --> Receipt[Confirm receipt before opinion projection]
 ```
+
+The fragment bank never grants private-memory access. It accumulates unique voiced intervals, keeps a fixed canonical vector for learning and abstains on ambiguous matches. Coherent auxiliary references may classify a later fragment without learning from it when canonical similarity is weaker. Names require an exact declaration from that provisional track. A similarity to the owner cannot erase a competing guest reference. Temporary references and quoted threads are cleared at hangup.
+
+Incoming analysis has one active background scan per call. Finalized long-speech chunks are ingested without invoking the language model; replies wait for prior ingestions. Local per-speaker threads are immediate. Optional native shared-call writes and recalls run separately, with bounded queues and actual confirmation counts; a cold recall does not block the first answer. Cloud access expiry and remote deletion are distinct, and explicit purge failures remain visible. This path supports two voices on one local microphone; it provides no Teams connector or multi-source meeting capture.
 
 ## Existing components retained
 

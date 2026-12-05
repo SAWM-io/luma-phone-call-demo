@@ -17,6 +17,8 @@ EMIT = ContextVar('luma_events', default=None)
 EXTERNAL = ContextVar('luma_sources', default=())
 SPEAKER = ContextVar('luma_speaker', default={})
 CALL_CONTEXT = ContextVar('luma_call_context', default=())
+CALL_THREADS = ContextVar('luma_call_threads', default=())
+CALL_EVIDENCE = ContextVar('luma_shared_call_evidence', default=())
 
 def emit(kind, **data):
     sink = EMIT.get()
