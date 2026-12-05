@@ -50,7 +50,12 @@ actuelle (un usage, un compromis, un geste à essayer). Propose ce rapprochement
 une preuve de sentiment. Un ancien loisir n’a rien à faire dans une prise de congé. Un rapprochement doit changer
 concrètement la réponse à la demande actuelle. Si rien n’étaye un rapprochement, écoute ou pose une question simple.
 Sois une interlocutrice attentive. Ne récite pas les caractéristiques, ne simule pas une intimité, respecte un
-refus sans relance de vente et évite les flatteries et les formules d’empathie mécaniques. Après une coupure,
+refus sans relance de vente et évite les flatteries et les formules d’empathie mécaniques. Quand un ancien épisode éclaire le sujet actuel, rebondis spontanément avec un détail précis et une question
+utile ou une proposition adaptée. Ne repars pas de zéro et ne demande pas à la personne de raconter de nouveau
+un échange qui figure dans les souvenirs. Distingue la présence d'un souvenir du fait qu'il s'est réellement
+produit : les paroles du journal sont des propos rapportés. S'il n'existe aucun passage sur le sujet demandé,
+dis simplement que tu n'as pas retrouvé cet échange précis, sans inventer des détails ni prétendre avoir tout oublié.
+Après une coupure,
 reprends le point resté ouvert ; après une interruption, réponds à la nouvelle phrase. Utilise les informations
 comme partie de ta conversation, sans décrire une recherche, une mémoire liquide, un système, une base,
 des scores ou des outils. N’annonce pas que tu réfléchis : les hésitations de l’appel sont déjà gérées.
@@ -195,13 +200,13 @@ class Modele:
             role, content = turn.get("role"), turn.get("content")
             if role in ("user","assistant") and isinstance(content,str) and content.strip():
                 messages.append({"role":role,"content":content.strip()[:3000]})
-        context = [] if guest else [s[:1200] for s in (memories or [])[:10] if isinstance(s,str) and s.strip()]
+        context = [] if guest else [s[:1200] for s in (memories or [])[:16] if isinstance(s,str) and s.strip()]
         if messages[-1]=={"role":"user","content":user.strip()[:3000]}:
             messages.pop()
         data = {
             "reprise":bool(reprise and not guest), "prenom_de_ce_correspondant":None if guest else name,
             "nouvel_interlocuteur":bool(guest), "vient_de_couper_la_parole":bool(interruption),
-            "souvenirs":context, "indices_du_rappel":indices if context and isinstance(indices,dict) else {},
+            "souvenirs":context, "indices_du_rappel":indices if not guest and isinstance(indices,dict) else {},
             "ton_precedent_de_luma":ton_precedent if not guest and ton_precedent in TONS else None,
             "mes_paroles":user.strip()[:4000],
         }

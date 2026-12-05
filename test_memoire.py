@@ -244,6 +244,33 @@ class MemoireTest(unittest.IsolatedAsyncioTestCase):
                         "liens": [{"type": "meme_cle_assertion", "extraits": [1, 2]}]},
         })
 
+    async def test_deep_history_selects_old_topic_beyond_first_ten(self):
+        await self.memory.enroll(self.audio)
+        rows=[{'evidence_id':'ev_'+f'{i:032x}','integrity_verified':True,'excerpt':'Autre information sur la lampe.'} for i in range(40)]
+        rows[37]['excerpt']='Le voyage au Luxembourg devait avoir lieu en avril.'
+        self.recall_fields={'evidence':rows}
+        got=await self.memory.recall_context('Nos anciens dialogues sur le Luxembourg.')
+        self.assertEqual(self.calls[-1][1]['depth'],320)
+        self.assertTrue(any('Luxembourg' in x for x in got['extraits']))
+        self.assertEqual(got['indices']['couverture']['examined'],40)
+        self.assertEqual(len(got['sources']),1)
+
+    async def test_missing_topic_does_not_masquerade_as_unrelated_memory(self):
+        await self.memory.enroll(self.audio)
+        got=await self.memory.recall_context('Notre ancienne discussion sur le Luxembourg.')
+        self.assertFalse(got['extraits'])
+        self.assertEqual(got['indices']['couverture']['selected'],0)
+
+    async def test_interrupted_turn_can_store_only_actual_user_message(self):
+        await self.memory.enroll(self.audio)
+        first=await self.memory.remember('Mon voyage au Luxembourg.','','interrupted')
+        again=await self.memory.remember('Mon voyage au Luxembourg.','','interrupted')
+        self.assertEqual(first,again)
+        sent=[body for method,body,key in self.calls if method=='events:batch']
+        self.assertEqual(sent[0],sent[1]);self.assertEqual(len(sent[0]['events']),1)
+        self.assertEqual(sent[0]['events'][0]['role'],'user')
+        self.assertNotIn('assistant',str(sent[0]))
+
     async def test_native_tsst_schema_and_historical_cutoff(self):
         await self.memory.enroll(self.audio)
         self.recall_fields={'schema':'basira-tsst-evidence/v1'}

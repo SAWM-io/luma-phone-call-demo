@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager, closing, suppress
 from dataclasses import dataclass, field
 import logging
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -27,6 +28,7 @@ import experience_luma
 from temps_reel import EMIT, EXTERNAL, Supervision, MemoryRouter, emit, setting
 from recherche import Recherche
 from audio_flux import TranscriptionFlux
+from continuite_vocale import ContinuiteVocale
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_STATE = Path.home() / "Library/Application Support/SAWM/Appel local"
@@ -89,6 +91,7 @@ class Call:
     waiting_line: str | None = None
     turn_id: str | None = None
     recall_context: dict | None = None
+    recall_subject: str = ""
     turns_since_recall: int = 0
     frozen: bool = False
     voiced_frames: int = 0
@@ -104,6 +107,8 @@ class Call:
     declared_other: bool = False
     voice_score: float | None = None
     voice_prefetch: dict = field(default_factory=dict)
+    voice_anchor: tuple | None = None
+    anchor_task: asyncio.Task | None = None
     busy: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
@@ -158,6 +163,23 @@ class Journal:
         return [{"role":role, "content":v} for heard, say in reversed(rows)
                 for role, v in (("user", heard), ("assistant", say)) if v]
 
+    def recall_local(self, profile, query, *, limit=12):
+        rows=self.run("SELECT rowid,call_id,turn_id,heard,say FROM turns WHERE profile=? AND heard!='' ORDER BY rowid DESC LIMIT 2000",(profile,))
+        terms=set(MemoryRouter.terms(query.split(' — ',1)[0]))
+        candidates=[]
+        for rid,cid,tid,heard,say in rows:
+            h=set(MemoryRouter.terms(heard));a=set(MemoryRouter.terms(say))
+            hits=len(terms&h)*3+len(terms&a)
+            if terms and not hits:continue
+            text=f"[Échange antérieur n°{rid}] Vous : {heard}"
+            if say:text+='\nLuma : '+say
+            identity='local_'+hashlib.sha256((profile+'|'+cid+'|'+tid).encode()).hexdigest()[:32]
+            candidates.append((hits,rid,{'id':identity,'texte':text[:2000],'type':'dialogue_local',
+                                       'heard':heard,'origin':'journal_local'}))
+        selected=sorted(candidates,key=lambda x:(x[0],x[1]),reverse=True)[:limit]
+        # Original order within the selected episodes helps distinguish earlier and corrected statements.
+        return [s for _,_,s in sorted(selected,key=lambda x:x[1])]
+
     def get(self, profile, call, turn):
         result = self.run("SELECT heard,say,recall_ms FROM turns WHERE profile=? AND call_id=? AND turn_id=?",
                           (profile, call, turn))
@@ -206,11 +228,12 @@ def useful_speech(data):
     return frames[kept].tobytes(), int(np.count_nonzero(mask))
 
 
-def create_app(state_dir=None, memory=None, model=None):
+def create_app(state_dir=None, memory=None, model=None, continuity=None):
     root = Path(state_dir or os.getenv("SAWM_APPEL_ETAT", DEFAULT_STATE))
     memory = memory if memory is not None else Memoire(root)
     model = model if model is not None else Modele()
     voice = VoixLuma()
+    continuity = continuity if continuity is not None else ContinuiteVocale()
     research = Recherche()
     supervision = Supervision()
     journal = Journal(root)
@@ -220,6 +243,7 @@ def create_app(state_dir=None, memory=None, model=None):
     avis_soumis = asyncio.Event()
     last_write_error = ""
     background_reads = set()
+    legacy_reconciled=set()
 
     async def writer():
         nonlocal last_write_error
@@ -232,16 +256,22 @@ def create_app(state_dir=None, memory=None, model=None):
             while True:
                 async with profile_lock:
                     # Always bind an outstanding write to its original biometric profile.
-                    if not journal.run("SELECT 1 FROM turns WHERE sent=0 AND say!='' LIMIT 1"):
+                    if not journal.run("SELECT 1 FROM turns WHERE sent=0 AND heard!='' LIMIT 1"):
                         break
                     state = await memory.readiness()
                     profile = state.get("profile") if state.get("enrolled") else None
                     if not profile:
                         break
-                    rows = journal.run("SELECT rowid,call_id,turn_id,heard,say FROM turns WHERE sent=0 AND say!='' AND profile=? ORDER BY rowid LIMIT 1", (profile,))
+                    if isinstance(memory,Memoire) and profile not in legacy_reconciled:
+                        # Replaying identical native event IDs recovers old receipts without creating duplicate events.
+                        journal.run("UPDATE turns SET sent=0 WHERE profile=? AND sent=1 AND job IS NULL AND trim(heard)!='' AND trim(say)!=''",(profile,))
+                        legacy_reconciled.add(profile)
+                    rows = journal.run("SELECT rowid,call_id,turn_id,heard,say FROM turns WHERE sent=0 AND heard!='' AND profile=? ORDER BY rowid LIMIT 20", (profile,))
                     if not rows:
                         break
-                    row, cid, tid, heard, say = rows[0]
+                    ready=[r for r in rows if r[4] or not(call and call.id==r[1] and (task:=call.turns.get(r[2])) and not task.done())]
+                    if not ready:break
+                    row, cid, tid, heard, say = ready[0]
                     try:
                         job = await memory.remember(heard, say, cid+"-"+tid)
                     except Exception:
@@ -286,6 +316,7 @@ def create_app(state_dir=None, memory=None, model=None):
         task = asyncio.create_task(writer())
         projection = asyncio.create_task(appliquer_avis())
         warm = asyncio.create_task(voice.prechauffer())
+        warm_continuity = asyncio.create_task(continuity.warm())
         wake_writer.set()
         try:
             yield
@@ -302,6 +333,9 @@ def create_app(state_dir=None, memory=None, model=None):
                 await warm
             for read in list(background_reads): read.cancel()
             if background_reads: await asyncio.gather(*background_reads,return_exceptions=True)
+            warm_continuity.cancel()
+            with suppress(asyncio.CancelledError): await warm_continuity
+            await continuity.close()
             await voice.close()
             await research.close()
             if hasattr(model,'close'): await model.close()
@@ -363,7 +397,7 @@ def create_app(state_dir=None, memory=None, model=None):
 
     @app.get("/api/ligne")
     async def line():
-        return {"service":"sawm-appel-vocal-local","version":7}
+        return {"service":"sawm-appel-vocal-local","version":8}
 
     @app.get("/api/status")
     async def status():
@@ -372,7 +406,8 @@ def create_app(state_dir=None, memory=None, model=None):
                 "enrolled":bool(b.get("enrolled")), "migration":bool(b.get("migration")),
                 "needs_consent":not b.get("enrolled") or bool(b.get("migration")),
                 "can_forget":bool(b.get("can_forget") or b.get("enrolled")),
-                "voice_backend":b.get("voice_backend","remote"), "can_start":m["ok"] and b["ok"]}
+                "voice_backend":b.get("voice_backend","remote"),
+                "voice_continuity_available":continuity.available(), "can_start":m["ok"] and b["ok"]}
 
     def active(cid):
         if not call or call.id != cid or call.phase == "termine":
@@ -394,6 +429,9 @@ def create_app(state_dir=None, memory=None, model=None):
             if c.resume_read: c.resume_read.cancel()
             if c.voice_check: c.voice_check.cancel()
             c.profile = ""
+            c.voice_anchor=None
+            if c.anchor_task:c.anchor_task.cancel()
+            c.anchor_task=None
             c.sample.clear()
             c.current.clear()
             c.cache.clear()
@@ -437,8 +475,10 @@ def create_app(state_dir=None, memory=None, model=None):
     async def read_context(query):
         start = time.perf_counter()
         try:
+            emit('memory.query',query=query,level=MemoryRouter.level(query))
             context = await memory.recall_context(query)
-        except (ErreurMemoire, TimeoutError):
+        except (ErreurMemoire, TimeoutError) as exc:
+            emit('memory.error',error=str(exc),level=MemoryRouter.level(query))
             return None, None
         return context, round((time.perf_counter()-start)*1000)
 
@@ -467,7 +507,8 @@ def create_app(state_dir=None, memory=None, model=None):
             background_reads.add(c.resume_read)
             c.resume_read.add_done_callback(finished_read)
         try:
-            result = await asyncio.wait_for(asyncio.shield(c.resume_read), RECALL_WAIT_SECONDS)
+            budget=setting('LUMA_HISTORY_DEADLINE',4.0) if MemoryRouter.explicit(subject) else RECALL_WAIT_SECONDS
+            result = await asyncio.wait_for(asyncio.shield(c.resume_read), budget)
         except TimeoutError:
             result = None, None
         else:
@@ -534,6 +575,16 @@ def create_app(state_dir=None, memory=None, model=None):
                 raise ErreurMemoire("Basira n’a pas confirmé le profil vocal distant.")
             return profile, added
 
+    def anchor(c,payload):
+        if not continuity.available():return
+        epoch=c.epoch;profile=c.profile
+        async def bind():
+            vector=await continuity.embed(payload)
+            if call is c and c.phase!='termine' and c.epoch==epoch and c.identity=='owner' and c.profile==profile:
+                c.voice_anchor=vector
+        c.anchor_task=asyncio.create_task(bind())
+        background_reads.add(c.anchor_task);c.anchor_task.add_done_callback(finished_read)
+
     async def verify(c):
         if c.reprise and not c.needs_consent:
             c.phase = "identification"
@@ -561,6 +612,7 @@ def create_app(state_dir=None, memory=None, model=None):
             c.verified_turn = True
             supervision.event('speaker.verified',call_id=c.id,state='known',method='Basira voice',score=c.voice_score)
             emit('speaker',state='known',identity='owner',score=c.voice_score)
+            anchor(c,bytes(c.sample))
         c.sample.clear()
         c.frozen = False
         c.voiced_frames = 0
@@ -570,6 +622,9 @@ def create_app(state_dir=None, memory=None, model=None):
         c.declared_other=declared
         c.epoch += 1
         c.verified_turn = False
+        c.voice_anchor=None
+        if c.anchor_task:c.anchor_task.cancel()
+        c.anchor_task=None
         for task,_,_ in c.voice_prefetch.values(): task.cancel()
         c.voice_prefetch.clear()
         if c.resume_read: c.resume_read.cancel()
@@ -617,7 +672,7 @@ def create_app(state_dir=None, memory=None, model=None):
         if not heard and not brief_pickup:
             raise HTTPException(422, "Je n’ai pas entendu. Vous pouvez reprendre ?")
         claim = identite_declaree(heard, c.contact, reponse_prenom=c.identity=="guest" and c.asked_name)
-        tools_task=asyncio.create_task(research.run(heard))
+        tools_task=asyncio.create_task(research.run(heard) if not MemoryRouter.explicit(heard) else asyncio.sleep(0,result=[]))
         async def generate(history, text, memories, reprise, **opts):
             try:
                 sources=await asyncio.wait_for(asyncio.shield(tools_task),3.5)
@@ -661,9 +716,20 @@ def create_app(state_dir=None, memory=None, model=None):
                     c.identity,c.profile,c.name='owner',state.get('profile',''),None
                     c.current.clear();c.cache.clear();c.recall_context=None;c.resume_due=True
                 c.verified_turn=True
+                if c.voice_anchor is None:anchor(c,clip[:MAX_SAMPLE])
                 emit('speaker',state='known',identity='owner',score=c.voice_score)
             elif accepted is False and c.identity=='owner':
                 say=guest(c,None)
+        if c.identity=='owner' and not c.verified_turn and voiced>=35 and claim['decision']!='autre':
+            if c.anchor_task and not c.anchor_task.done():
+                with suppress(TimeoutError):await asyncio.wait_for(asyncio.shield(c.anchor_task),.25)
+            if c.voice_anchor is not None:
+                verdict=await continuity.check(clip,c.voice_anchor)
+                emit('speaker.continuity',state=verdict['decision'],score=verdict['score'],method='local_ephemeral')
+                if verdict['decision']=='match':
+                    c.verified_turn=True
+                    emit('speaker',state='known',identity='owner',score=verdict['score'],method='local_continuity')
+                elif verdict['decision']=='different':say=guest(c,None)
         c.waiting_line = hesitation(heard, c.last_tone, c.waiting_line)
         if c.identity == "pending" and refus_net(heard):
             c.voice_check = None
@@ -708,7 +774,7 @@ def create_app(state_dir=None, memory=None, model=None):
                 c.recall_context is None or c.turns_since_recall >= 2)
             declined = refus_net(heard)
             resume = c.resume_due and not declined
-            memory_request = MEMORY_WORDS.search(words)
+            memory_request = MemoryRouter.explicit(heard)
             if c.resume_read and (time.monotonic()-c.read_started > LATE_RECALL_SECONDS or c.turns_since_recall >= 4):
                 c.resume_read = None
             if memory_request and c.resume_read and c.resume_read.done() and c.resume_read.result()[0] is None:
@@ -717,37 +783,52 @@ def create_app(state_dir=None, memory=None, model=None):
             if declined:
                 c.resume_read = None
             elif resume or memory_request or refresh_advice or (not added and MemoryRouter.level(heard)!='L1' and
-                    (c.recall_context is None or c.turns_since_recall>=2)):
-                query = RESUME+" "+heard if resume else heard
+                    (c.recall_context is None or c.turns_since_recall>=2 or (MemoryRouter.terms(c.recall_subject) and MemoryRouter.terms(heard) and not MemoryRouter.compatible(c.recall_subject,heard)))):
+                query = MemoryRouter.query(heard,previous_words,resume=resume)
                 if refresh_advice and not resume and not memory_request:
-                    query = f"{heard}\nContexte de la demande : {previous_words[:300]}"
-                if not resume and not MemoryRouter.compatible(c.read_subject, words) and c.resume_read and c.resume_read.done():
-                    c.resume_read = None
+                    query = MemoryRouter.query(heard,previous_words)
+                if c.resume_read and not MemoryRouter.compatible(c.read_subject,words) and (memory_request or MemoryRouter.terms(c.read_subject)):
+                    c.resume_read.cancel();c.resume_read=None
                 context, ms = await retrieve(c, query, words)
                 failed_read = context is None
                 c.recall_context = context or {}
+                c.recall_subject=c.read_subject
                 c.turns_since_recall = 0
             elif c.resume_read and c.resume_read.done():
                 context, ms = c.resume_read.result()
                 c.resume_read = None
                 failed_read = context is None
                 c.recall_context = context or {}
+                c.recall_subject=c.read_subject
                 c.turns_since_recall = 0
             elif c.resume_read:
                 failed_read = True
             c.resume_due = False
-            context = (c.recall_context or {}) if c.turns_since_recall < 4 else {}
+            context = dict(c.recall_context or {}) if c.turns_since_recall < 4 else {}
+            local=journal.recall_local(c.profile,MemoryRouter.query(heard,previous_words))
+            # Current turn is already in the journal. Keep it as current speech, not a purported old memory.
+            local=[s for s in local if s['heard']!=heard]
+            if local:
+                cloud=context.get('sources',[])
+                unique=[s for s in local if not any(MemoryRouter.subject(s['heard']) in MemoryRouter.subject(x['texte']) for x in cloud)]
+                sources=unique+cloud
+                terms=set(MemoryRouter.terms(heard))
+                if terms:sources.sort(key=lambda s:len(terms&set(MemoryRouter.terms(s['texte']))),reverse=True)
+                sources=sources[:16]
+                context={'sources':sources,'extraits':[s['texte'] for s in sources],
+                         'indices':{**context.get('indices',{}),'journal_local':len(unique)}}
+            if failed_read and context.get('sources'):
+                context['indices']={**context.get('indices',{}),'cloud_read':'pending_or_unavailable'}
             c.phase = "reponse"
             if context.get('sources'):
                 emit('memory.result',level=MemoryRouter.level(heard),sources=context['sources'],historical=context.get('indices',{}).get('historique'))
             if ms is not None and context.get("sources"):
                 c.waiting_line = hesitation(heard, c.last_tone, None, souvenir_retrouve=True)
-            if failed_read and memory_request:
-                say, ton = "Vous pouvez me redire le point qui compte pour vous ?", "pose"
+            if failed_read and memory_request and not context.get('sources') and not history:
+                say, ton = "Je cherche encore le passage précis dans nos anciens échanges.", "pensif"
             else:
-                if failed_read:
-                    context, resume = {}, False
-                experience = None if failed_read else experience_luma.contexte(
+                if failed_read:resume=False
+                experience = experience_luma.contexte(
                     journal.file,c.profile,c.id,req.turn_id,heard,context.get("sources",[]))
                 rep = await generate(history, heard, context.get("extraits",[]), resume,
                                              name=c.contact, interruption=req.interruption,
@@ -817,6 +898,7 @@ def create_app(state_dir=None, memory=None, model=None):
                     )
                     raise
                 finally:
+                    wake_writer.set()
                     if call is c and c.phase!="termine":
                         c.phase="ecoute"
                         c.turn_id=None
@@ -859,6 +941,7 @@ def create_app(state_dir=None, memory=None, model=None):
         nonlocal call
         stop(call)
         call = None
+        await continuity.close()
         async with profile_lock:
             await memory.forget()
             journal.forget()
@@ -889,7 +972,7 @@ def create_app(state_dir=None, memory=None, model=None):
     @app.get('/api/supervision')
     async def inspect():
         out=supervision.snapshot()
-        rows=journal.run("SELECT sent,confirmed,COUNT(*) FROM turns WHERE say!='' GROUP BY sent,confirmed")
+        rows=journal.run("SELECT sent,confirmed,COUNT(*) FROM turns WHERE heard!='' GROUP BY sent,confirmed")
         out['events']=[ev for ev in out['events'] if call and ev.get('call_id')==call.id and ev.get('epoch')==call.epoch]
         out['writes']={'queued':sum(n for sent,_,n in rows if not sent),
                        'accepted':sum(n for sent,ok,n in rows if sent and ok==0),

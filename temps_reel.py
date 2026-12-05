@@ -48,22 +48,48 @@ class Supervision:
                 'cost':None, 'cost_note':'Tarif fournisseur non configuré ; aucun coût estimé inventé.'}
 
 class MemoryRouter:
-    """L1 live context, L2 targeted recall, L3 explicit history. One prefetch per query."""
+    """Topic-aware episodic routing; history is different from a past knowledge cutoff."""
+    STOP=set("a au aux avec ce ces cet cette de des du dans en et est le la les l un une d mon ma mes ton ta tes son sa ses notre nos votre vos leur leurs je tu il elle on nous vous ils elles me te se moi toi qui que quoi quel quelle quels quelles dont ou comme pour par sur sous pas ne plus bien alors bah oui non ca cela c parle parler parlait parlais avons avait avions ete etait ai as dit dire fois deja discussion discussions dialogue dialogues conversation conversations sujet sujets ancien anciens ancienne anciennes avant precedemment precedent precedente precedentes dernier derniere dernieres historique memoire souvenir souvenirs souviens souvient souvenez rappeler rappelle rappelles rappel rappels reprendre reprends reprenons retour retrouve retrouver retrouvons continuer continue tout tous toutes temps maintenant compte rends connais savoir sais sait peux peut veux voudrais demande demandais explique donne concernant rapport vis directement vraiment lieu lieux pays ville projet projets question questions parle souvenir rappel".split())
+    HISTORY=__import__('re').compile(r"\b(?:souv(?:en|i)\w*|rappell\w*|rappel|memoire|ancien\w*|dernier\w*|preced\w*|historique|dialogues?|conversations?|discussions?|repren\w*|reprends?|on en etait|avais|avait|avions|parlait|parlais|hier|flashback)\b")
+
+    @staticmethod
+    def normalize(text):
+        import unicodedata
+        return ''.join(c for c in unicodedata.normalize('NFD',text.casefold().replace('’',"'")) if not unicodedata.combining(c))
+
+    @staticmethod
+    def terms(text):
+        return [w for w in re.findall(r"[^\W_]+",MemoryRouter.normalize(text)) if len(w)>2 and w not in MemoryRouter.STOP and not re.match(r"(?:conseill|repren|reprend|continu|entend|ecout|propos|preferer|precis|discut|parler)",w) and w not in {"quelque","chose","fait","combien","salut","bonjour","quelqu","suis","sommes","etes","sont","accord","voila","ici"} and not w.isdigit()]
+
+    @staticmethod
+    def explicit(text):return bool(MemoryRouter.HISTORY.search(MemoryRouter.normalize(text)))
+
     @staticmethod
     def level(text):
-        t=text.casefold()
-        if re.search(r'\b(historique|chronologie|avant.hier|semaine dernière|mois dernier|flashback|en 20\d\d)\b',t): return 'L3'
-        if len(t.split()) < 4 and not re.search(r'souvi|rappel|budget|préf',t): return 'L1'
+        t=MemoryRouter.normalize(text)
+        if MemoryRouter.explicit(text):return 'L3'
+        if len(t.split())<4 and not MemoryRouter.terms(text):return 'L1'
         return 'L2'
 
     @staticmethod
     def compatible(first,second):
-        a=MemoryRouter.subject(first);b=MemoryRouter.subject(second)
-        return a.startswith(b) or b.startswith(a)
+        a=set(MemoryRouter.terms(first));b=set(MemoryRouter.terms(second))
+        if a or b:return bool(a and b and (a<=b or b<=a))
+        return MemoryRouter.subject(first)==MemoryRouter.subject(second)
 
     @staticmethod
-    def subject(text):
-        return ' '.join(re.findall(r'[^\W_]+',text.casefold()))[:220]
+    def subject(text):return ' '.join(re.findall(r'[^\W_]+',MemoryRouter.normalize(text)))[:220]
+
+    @staticmethod
+    def query(text,previous='',resume=False):
+        terms=MemoryRouter.terms(text)
+        named=[w for w in re.findall(r'[^\W_]+',text) if w[:1].isupper() and MemoryRouter.normalize(w) in terms and MemoryRouter.normalize(w) not in {'luma','camille','bonjour','bonjour','salut'}]
+        if resume and not named:return '[REPRISE_APPEL] '+text
+        if terms:return ' '.join(dict.fromkeys(terms))+" — paroles, contraintes et décisions de nos échanges précédents. Demande : "+text
+        if previous:
+            return text+"\nDernier sujet évoqué : "+previous[:350]
+        return text
+
 
 class JsonSpeech:
     """Incremental JSON string decoder; never leaks JSON keys or the opinion annex to TTS."""

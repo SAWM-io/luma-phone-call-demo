@@ -100,8 +100,14 @@ These are time budgets, not latency promises. The first sentence can play before
 
 ## Upgrade and rollback
 
-Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The launcher recognizes versions 1–6, verifies that the listening process belongs to this exact app and owner, and replaces it with version 7. It preserves the owner profile and private journal. It does not touch the production Basira service. Do not start a second copy against the same profile to perform benchmarks.
+Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The launcher recognizes versions 1–7, verifies that the listening process belongs to this exact app and owner, and replaces it with version 8. It preserves the owner profile and private journal. It does not touch the production Basira service. Do not start a second copy against the same profile to perform benchmarks.
 
 Before upgrading an existing deployment, back up the private state with SQLite's backup API and copy the voice profile JSON into a private directory. Keep credentials and backups outside Git. To roll back, stop the local launcher-owned process and run the previous code with its compatible state backup. Do not delete the live Basira voiceprint as a rollback step.
 
 The new WebSocket route requires the pinned `websockets` dependency. The file-ASR fallback works if the streaming helper is missing, but that is degraded operation, not a successful streaming deployment.
+
+### Short-turn speaker continuity
+
+On an existing SAWM Mac, the pinned legacy WeSpeaker runtime is reused automatically. On another machine, set `LUMA_SPEAKER_PYTHON` to a CPython 3.11 environment with `sherpa-onnx==2.0.1`, and `LUMA_SPEAKER_MODEL` to `wespeaker_en_voxceleb_resnet34_LM.cmn.onnx`. The model must match SHA-256 `ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b`. The server reports `voice_continuity_available`. Without this runtime, it still uses remote Basira verification and abstains on short samples.
+
+`LUMA_HISTORY_DEADLINE` controls the foreground wait for an explicit historical lookup (4 seconds by default). Recent verified local episodes remain usable while Cloud ingestion or a deep recall is pending. A lookup can search at most 320 native evidence items; the console's coverage metadata records truncation. No claim is made to retrieve an unlimited corpus in one request.

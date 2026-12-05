@@ -14,7 +14,7 @@ from expression import Replique
 from recherche import Recherche
 from temps_reel import EMIT, EXTERNAL, JsonSpeech, MemoryRouter, Supervision, emit
 from serveur import create_app
-from test_serveur import Flash, Memory
+from test_serveur import Flash, Memory, NoContinuity
 
 class Primitives(unittest.IsolatedAsyncioTestCase):
     def test_fragmented_json_never_speaks_annex_or_escapes(self):
@@ -60,7 +60,7 @@ class Scenarios(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.mem=Memory();self.mem.profile='known';self.model=Flash()
-        self.client=TestClient(create_app(Path(self.tmp.name),self.mem,self.model),base_url='http://127.0.0.1:8791')
+        self.client=TestClient(create_app(Path(self.tmp.name),self.mem,self.model,continuity=NoContinuity()),base_url='http://127.0.0.1:8791')
         self.client.__enter__();self.addCleanup(self.client.__exit__,None,None,None)
         self.cid=self.post('start').json()['call_id'];self.post('answer',call_id=self.cid,consent=False)
         self.i=0

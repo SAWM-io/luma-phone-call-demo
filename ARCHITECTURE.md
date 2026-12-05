@@ -1,4 +1,4 @@
-# Luma real-time architecture · version 7
+# Luma real-time architecture · version 8
 
 ## Data flow
 
@@ -48,7 +48,7 @@ Read-only Basira calls use an atomic profile snapshot and validate its binding a
 
 STT recognizes words. Voice verification compares a sample to the one enrolled profile. A declarative identity can contradict the expected contact but never unlocks it. This release does not provide general multi-speaker diarization or a directory of independently enrolled users. A guest remains temporary and is not merged into the owner's history. Pre-verification turns are not retroactively imported into the owner journal.
 
-A usable sample needs approximately three seconds of voiced audio. During longer incoming turns, verification can start before speech ends. Its result is held until the transcript and call/profile binding have been checked. Short or unavailable checks close the private-context gate for that turn. Spoken replay attacks and overlapping speakers remain limitations: this is conversational routing, not authentication. Sensitive transactions are not exposed.
+A usable sample needs approximately three seconds of voiced audio. During longer incoming turns, verification can start before speech ends. Its result is held until the transcript and call/profile binding have been checked. Short samples can use a same-call ephemeral anchor only after the first Basira verification. The local matcher abstains on ambiguous or inadequate speech; an unavailable runtime retains the closed gate. This is measured continuity, not trust in a name, phone number or elapsed time. Spoken replay attacks and overlapping speakers remain limitations: this is conversational routing, not authentication. Sensitive transactions are not exposed.
 
 ## Memory and temporal evidence
 
@@ -77,3 +77,11 @@ Supervision buffers are bounded in RAM. Text events are filtered to the active c
 - `temps_reel.py`, `audio_flux.py`, `transcrire_flux.swift`, `recherche.py`: orchestration primitives, local streaming STT and read-only specialists.
 - `lancer.py`, launcher scripts, setup files: version-aware deployment and standalone setup.
 - `test_temps_reel.py`, `test_memoire.py`, `test_serveur.py`, `tests_ui/parcours.cjs`: acceptance and regression coverage.
+
+## Version 8 additions
+
+`continuite_vocale.py` runs the pinned WeSpeaker extractor in a warm local process. A remote-verified sample establishes an in-memory anchor; follow-ups need at least 700 ms of useful speech. A cosine score of at least 0.70 permits continuity, at most 0.38 rejects it, and intermediate scores abstain. These are engineering thresholds validated on synthetic fixtures, not a population-wide false-acceptance guarantee. Overlapping speakers and replay remain unsupported. The worker clears its last input references after each request and is killed on forgetting.
+
+Historical routing recognizes French recall variants and cancels an unrelated prefetch whether it is running or finished. Native `recall_deep(depth=320)` validates every returned evidence row before selecting a compact topic-relevant context. A generic callback uses a separate resume plan to avoid filtering out the previous subject by the words of a greeting. A zero-match named subject is reported as missing, rather than replaced by unrelated memories.
+
+`Journal.recall_local` searches up to 2,000 saved turns within the exact verified profile. Local dialogue has distinct provenance and includes accepted but not yet Cloud-confirmed words. Cancelled or failed answers no longer discard the verified user's utterance: the writer can call the documented SDK `remember` method for a user-only message. Existing native event IDs make retrying the same event idempotent. Legacy accepted records can recover their original receipts by replaying the same identifiers.

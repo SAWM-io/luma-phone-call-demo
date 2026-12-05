@@ -62,3 +62,13 @@ The <1 second simple-turn and <2 seconds memory-turn targets are **not achieved 
 This release supports one consented persistent owner profile per local line. Guests remain temporary; it is not a full directory of enrolled speakers. Voice verification is probabilistic, has no liveness protection and is not authentication. Three seconds of useful speech may be needed. Overlapping speakers, replay attacks and very short speaker handoffs require further work. Broader web search needs Brave credentials; Wikipedia alone does not establish current weather, prices or breaking news. The business integration is a read-only fictional catalogue, not an order/payment API.
 
 Run the Python and Chrome commands in [SETUP.md](SETUP.md). Test evidence generated during development stays outside the repository unless it contains only explicitly labeled synthetic data and aggregate measurements.
+
+## Version 8 recall regression
+
+80 Python tests pass. Added cases cover an old topic beyond the last eight local turns and first ten Cloud results, French historical requests, an unrelated running prefetch, short same-speaker continuity, a short different speaker, uncertain-speaker isolation, retained user words after a failed answer, user-only native writes and local episodic recall during a Cloud outage.
+
+A dedicated synthetic profile was created with the real Basira API and an explicitly labelled Luxembourg/April/robotics test episode. The corrected agent recovered that episode automatically on a callback, then continued it after a 1.3-second same-voice question. A different synthetic voice was routed to guest context. These tests use real Apple transcription, Basira, DeepSeek and the local continuity model; they are not a recovered human conversation and are not an end-to-end physical telephone latency benchmark. The synthetic voiceprint was deleted after validation.
+
+Independent local checks on three different short phrases matched Thomas (cosine 0.825–0.872) and rejected Amélie (0.237–0.303). The warm comparison took 20–27 ms for those synthetic fixtures. This does not establish a general human-speaker error rate.
+
+The earlier version's per-turn three-second gate could omit short personal turns, and interrupted generations could leave user-only input outside the Cloud outbox. The new path fixes those future omissions and can recover already-saved local episodes. It cannot reconstruct an old conversation whose transcript was never retained.

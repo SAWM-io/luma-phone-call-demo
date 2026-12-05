@@ -25,3 +25,9 @@ Read-only specialists handle public research, authorized local documents and the
 The live console displays actual partial transcripts, speaker events and similarity when returned, agent activity, evidence supplied to the model, errors, cancellations, write receipts and measured latency distributions. Provider token usage is counted when returned; no monetary estimate is invented without a configured tariff.
 
 See [architecture and boundaries](ARCHITECTURE.md), [configuration and deployment](SETUP.md), and [validation and measured limitations](VALIDATION.md). This is a local browser call simulator, with no configured carrier/PSTN connection.
+
+## Version 8 · episodic recall
+
+Known-call continuity now supports short follow-ups using an ephemeral local WeSpeaker anchor created only after Basira verifies the speaker. Match, different and uncertain outcomes stay distinct. The anchor is cleared on a speaker change, hangup or forgetting; no local template is written to disk. The optional pinned speaker runtime must be available for this path; otherwise short turns continue to abstain.
+
+Historical requests such as “nos anciens dialogues sur le Luxembourg” trigger native paginated deep recall (up to 320 evidence items), topic selection and an independent search of the profile's earlier local episodes, including conversations older than the last eight turns. Generic callbacks load recent episodes automatically. Unrelated running prefetches are cancelled. Confirmed-owner words are retained even if the answer is interrupted or generation fails. Actual local dialogue is labelled separately from Cloud evidence, and missing episodes are never invented.

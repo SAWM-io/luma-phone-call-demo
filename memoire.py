@@ -16,6 +16,7 @@ import uuid
 import httpx
 from datetime import datetime, time as datetime_time, timedelta
 from zoneinfo import ZoneInfo
+from temps_reel import MemoryRouter
 
 SDK_SHA = "2a49eb7c2af6a4e47ff29ba22a7f1bc48364f389209f1b983a02cce5bef30162"
 KIT = Path("output/basira-rapide-20261204/deploiement-mini-gh-r1/site/basira_client.py")
@@ -50,12 +51,12 @@ def _indices_preuve(row):
     return indices
 
 
-def _contexte_rappel(result, space, entity):
+def _contexte_rappel(result, space, entity, *, limit=RECALL_LIMIT):
     if (not isinstance(result, dict) or result.get("schema") not in ("basira-evidence/v1","basira-tsst-evidence/v1")
             or result.get("memory_space_id") != space or result.get("entity_id") != entity):
         raise ErreurMemoire("Basira n’a pas confirmé le périmètre du rappel.")
     rows = result.get("evidence")
-    if not isinstance(rows, list) or len(rows) > RECALL_LIMIT:
+    if not isinstance(rows, list) or len(rows) > limit:
         raise ErreurMemoire("Basira a renvoyé une réponse de rappel incomplète.")
     excerpts, proofs, sources, claims, seen = [], [], [], {}, {}
     for row in rows:
@@ -69,6 +70,9 @@ def _contexte_rappel(result, space, entity):
         identity = row.get("evidence_id")
         valid_id = isinstance(identity, str) and EVIDENCE.fullmatch(identity)
         text = excerpt.strip()[:1600]
+        when=row.get('event_time') or row.get('knowledge_time')
+        if isinstance(when,(str,int,float)):
+            text='[Épisode : '+str(when)[:50]+'] '+text
         if valid_id:
             signature = (excerpt, row.get("integrity_verified") is True)
             if identity in seen:
@@ -79,7 +83,7 @@ def _contexte_rappel(result, space, entity):
         if not valid_id or row.get("integrity_verified") is not True:
             continue
         excerpts.append(text)
-        sources.append({"id": identity, "texte": text})
+        sources.append({"id": identity, "texte": text, **({'event_time':when} if when is not None else {})})
         pos = len(excerpts)
         fields = _indices_preuve(row)
         if fields:
@@ -479,6 +483,9 @@ class Memoire:
             raise ErreurMemoire("Le profil de mémoire ne contient aucune entité valide.")
         # Pending deposits are observed by the outbox worker, never awaited on the audio path.
         # The local journal supplies the latest turns while Cloud ingestion catches up.
+        resuming=query.startswith('[REPRISE_APPEL]')
+        query=query.removeprefix('[REPRISE_APPEL]').strip()
+        history_query=resuming or MemoryRouter.explicit(query.split('Demande :',1)[-1])
         historical=re.search(r"\b(?:au|avant|flashback|savait le)\s+(20\d{2}-\d{2}-\d{2})\b",query,re.I)
         cutoff=None
         if historical:
@@ -486,19 +493,36 @@ class Memoire:
                 day=datetime.strptime(historical[1],'%Y-%m-%d').date()
                 cutoff=int(datetime.combine(day,datetime_time.max,ZoneInfo(os.getenv('LUMA_TIMEZONE','Europe/Paris'))).timestamp()*1000)
             except ValueError: raise ErreurMemoire('Date historique invalide.') from None
+        depth=320 if history_query else 80
         if cutoff is not None:
             result=client.flashback(query,entity_id=entity,limit=RECALL_LIMIT,as_of_knowledge_time_ms=cutoff)
+        elif history_query:
+            # Native ranked history, without the ten-item TSST cap. Each page stays scoped.
+            result=client.recall_deep(query,entity_id=entity,depth=depth,max_pages=3)
         elif os.getenv("LUMA_RECALL_MODE","tsst") == "tsst":
             result = client.recall_tsst(query, entity_id=entity, limit=RECALL_LIMIT, timeout=2.3)
         else:
             result = client.recall(query, entity_id=entity, limit=RECALL_LIMIT)
-        context=_contexte_rappel(result,client.space_id,entity)
+        # Select a compact set after validating the entire native response, never before.
+        cap=depth if cutoff is None and history_query else RECALL_LIMIT
+        context=_contexte_rappel(result,client.space_id,entity,limit=cap)
+        if cap>RECALL_LIMIT:
+            terms=set() if resuming else set(MemoryRouter.terms(query.split(' — ',1)[0]))
+            def rank(source):
+                words=set(MemoryRouter.terms(source['texte']))
+                return (len(terms & words),len(source['texte']))
+            selected=sorted([s for s in context['sources'] if rank(s)[0]>0],key=rank,reverse=True)[:16] if terms else sorted(context['sources'],key=lambda s:str(s.get('event_time','')),reverse=True)[:16]
+            context['sources']=selected
+            context['extraits']=[s['texte'] for s in selected]
+            context['indices']={'couverture':{'examined':len(result.get('evidence',[])),
+                'selected':len(selected),'topic_terms':list(terms),'has_more':bool(result.get('has_more') or result.get('beyond_depth'))}}
+
         if cutoff is not None:
             context['indices']['historique']={'as_of_knowledge_time_ms':cutoff,'timezone':os.getenv('LUMA_TIMEZONE','Europe/Paris')}
         return context
 
     async def remember(self, user: str, assistant: str, turn_id: str) -> str:
-        if not all(isinstance(x, str) and x.strip() for x in (user, assistant, turn_id)):
+        if not all(isinstance(x, str) and x.strip() for x in (user, turn_id)) or not isinstance(assistant,str):
             raise ErreurMemoire("Le tour doit avoir un identifiant, une question et une réponse.")
         return await asyncio.to_thread(self._run, "remember", user, assistant, turn_id)
 
@@ -508,8 +532,11 @@ class Memoire:
         if not isinstance(entity, str) or not ENTITY.fullmatch(entity):
             raise ErreurMemoire("Le profil de mémoire ne contient aucune entité valide.")
         turn = "appel-" + hmac.new(bytes.fromhex(state["run"]), turn_id.encode(), hashlib.sha256).hexdigest()
-        result = client.remember_turn(entity, turn_id=turn, user_message=user, assistant_message=assistant,
-                                      track_relations=False)
+        if assistant:
+            result = client.remember_turn(entity, turn_id=turn, user_message=user, assistant_message=assistant,
+                                          track_relations=False)
+        else:
+            result = client.remember(entity,user,event_id=turn+':user',kind='message',role='user')
         job = result.get("job_id")
         if not isinstance(job, str) or not JOB.fullmatch(job):
             raise ErreurMemoire("Basira n’a pas confirmé la réception de ce tour.")
