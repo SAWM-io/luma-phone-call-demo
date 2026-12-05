@@ -317,7 +317,7 @@ async function main(){
     result.coupure_phrase_attente_ms=Math.round(fillerCut);result.annulation_ciblee=true;result.reponse_tardive_ecartee=true;
     assert.equal(await page.locator('#last-recall').textContent(),'33 ms');guest=true;
     await voice(.4);await until(()=>turns.length===6,'changement de correspondant dans le même appel');await state('listening');
-    assert.equal(await page.locator('#call-identity').innerText(),'Interlocuteur invité · identité du titulaire non confirmée.');result.indicateur_identite_par_appel=true;
+    assert.equal(await page.locator('#call-identity').innerText(),'Autre voix · contexte séparé de cet appel.');result.indicateur_identite_par_appel=true;
     const guestText=await page.locator('#transcript').innerText();
     assert.ok(guestText.includes('Que recherchez-vous')&&!guestText.includes('bureau')&&!guestText.includes('enregistré'));
     assert.equal(await page.locator('#last-recall').textContent(),'Aucun');result.owner_vers_guest_ecran_et_delai_effaces=true;

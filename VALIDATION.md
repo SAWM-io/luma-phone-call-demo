@@ -72,3 +72,13 @@ A dedicated synthetic profile was created with the real Basira API and an explic
 Independent local checks on three different short phrases matched Thomas (cosine 0.825–0.872) and rejected Amélie (0.237–0.303). The warm comparison took 20–27 ms for those synthetic fixtures. This does not establish a general human-speaker error rate.
 
 The earlier version's per-turn three-second gate could omit short personal turns, and interrupted generations could leave user-only input outside the Cloud outbox. The new path fixes those future omissions and can recover already-saved local episodes. It cannot reconstruct an old conversation whose transcript was never retained.
+
+## Version 9 · speaker return and real Flash recovery
+
+95 Python tests pass. New fault-injection cases check one retry for blank JSON and failed connections, no retry for authentication or cancellation, retained complete speech after a partial disconnect, and preservation of speaker metadata in the plain-speech recovery. Speaker tests cover owner → named guest → owner → same guest, distinct guest histories, name-only impersonation, contradictory declarations, a guest answering first and native owner recovery from multiple short same-voice takes.
+
+An isolated real-provider run used Thomas as the enrolled synthetic owner and Amélie as a temporary voice declaring “ChatGPT”. The real stack produced owner → guest → guest → owner → the same guest, recovered the owner's name and private test episode on return, and retained the guest's terrace topic without disclosing that private episode. The returning owner question lasted 2.09 seconds; the returning guest question lasted 1.08 seconds. A second call answered by the guest first also restored the owner once sufficient verified audio arrived.
+
+Crucially, this run reproduced an actual `provider_blank_json` failure. The bounded plain-speech retry recovered it and returned a spoken response in that turn, rather than a terminal “network exceeded” message. That guest turn took 2,048 ms for final transcription/routing/full text response in this test, excluding synthesis, VAD and physical playback. No end-to-end or population error-rate guarantee follows from it. The synthetic voiceprint was deleted after validation.
+
+Four independent provider probes with the earlier payload happened to return valid JSON. The user-reported failures were therefore intermittent, not a permanently dead telephone transport. The old implementation also grouped JSON parse failures and HTTP transport failures under the same network message. The new implementation records the actual category without exposing content or credentials.

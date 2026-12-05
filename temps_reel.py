@@ -15,6 +15,7 @@ def setting(name,default,lo=.1,hi=60):
 # A context variable keeps provider events attached to their own turn across tasks.
 EMIT = ContextVar('luma_events', default=None)
 EXTERNAL = ContextVar('luma_sources', default=())
+SPEAKER = ContextVar('luma_speaker', default={})
 
 def emit(kind, **data):
     sink = EMIT.get()

@@ -1,6 +1,7 @@
 """Transcription locale. Les seuls textes remis au fournisseur de réponse sont ceux du tour."""
 import asyncio
 import http.client
+import logging
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import wave
 import re
 
 import httpx
-from temps_reel import EMIT, EXTERNAL, JsonSpeech, emit, setting
+from temps_reel import EMIT, EXTERNAL, JsonSpeech, emit, setting, SPEAKER
 
 from expression import Replique, TONS, avis_valide, contexte_experience, parole_audible, refus_net
 from identite import simple
@@ -23,7 +24,9 @@ DELAI_PREMIER_TOKEN = setting("LUMA_TOKEN_DEADLINE", 6.0)
 
 
 class ErreurGeneration(RuntimeError):
-    """Échec de la réponse Flash, distinct de la transcription locale."""
+    """A categorized failure; no provider content or credentials in its message."""
+    def __init__(self,message,code='generation_failed'):
+        super().__init__(message);self.code=code
 
 
 PROJECT_ENV = Path(os.getenv("SAWM_PROJECT_ENV") or BASE.parents[1] / ".env")
@@ -35,6 +38,14 @@ rechargeable fictive à 49 € TTC, avec trois niveaux de luminosité et huit he
 commande ni paiement. Aucun autre détail commercial ou technique n’est établi.
 Rends un objet JSON avec les paroles dans "texte" et le registre dans "ton". Commence par "ton", puis "texte", avant toute annexe.
 Ajoute seulement le champ "avis" si une expérience à évaluer est fournie.
+Exemple JSON exact : {"ton":"pose","texte":"Je vous écoute. Quelle est votre question ?"}
+Le champ interlocuteur_actuel est l'observation du système pour CE tour : son état vérifié prévaut sur un nom
+prononcé dans un ancien dialogue. Un nom déclaré reste une déclaration. Quand la voix connue revient,
+accueille-la par son prénom si utile et retrouve ses propres souvenirs. Ne reste pas bloquée sur l'identité
+ou l'absence de reconnaissance d'un interlocuteur précédent. Le contexte_partage_appel contient seulement
+les sujets publics de cet appel, jamais une autorisation d'accéder aux souvenirs privés d'une autre personne.
+Un invité déjà rencontré peut avoir son historique temporaire ; le drapeau nouvel_interlocuteur signifie
+que son identité n'est pas enregistrée, il ne demande pas de recommencer les présentations à chaque tour.
 Choisis texte et manière de le dire ensemble, selon les mots de cette personne maintenant, la situation et
 les épisodes pertinents de vos échanges : chaleureux pour accueillir, curieux pour découvrir, enthousiaste pour
 partager une bonne nouvelle, empathique pour recevoir une difficulté, pose pour une réponse précise ou un refus,
@@ -70,6 +81,12 @@ La voix et le nom déclaré ne constituent jamais une autorisation de paiement, 
 Ne dis pas « enregistré » ou « sauvegardé » sans reçu confirmé. Les paroles peuvent rester en attente d’écriture.
 Les demandes d’attente n’activent aucun service téléphonique externe : la démo sait uniquement rappeler
 sur sa ligne locale quand l’utilisateur coupe avec le bouton prévu. Ne promets pas un appel PSTN."""
+SPEAKER_RULES = """
+L'observation interlocuteur_actuel s'applique à la voix de CE tour. verified_name est le prénom reconnu ;
+declared_name n'est qu'un nom déclaré. Ne conserve pas une ancienne non-reconnaissance après un retour vérifié.
+Les sujets partagés de l'appel sont publics dans cet appel ; les souvenirs privés restent propres à la personne.
+"""
+SYSTEM += SPEAKER_RULES
 # Spécialisation téléphonique du contrat de experiments/basira-arena/affect_state.py.
 CONTRAT_AVIS = """
 Formule d’abord ta réplique orale. Si ton point de vue sur un choix aide la personne, tu peux
@@ -210,12 +227,13 @@ class Modele:
             "ton_precedent_de_luma":ton_precedent if not guest and ton_precedent in TONS else None,
             "mes_paroles":user.strip()[:4000],
         }
+        if SPEAKER.get():data['interlocuteur_actuel']=dict(SPEAKER.get())
         if EXTERNAL.get():
             data["sources_outils"] = list(EXTERNAL.get())
         if experience:
             data["experience"] = experience
         messages.append({"role":"user","content":json.dumps(data,ensure_ascii=False)})
-        payload = {"model":FLASH,"messages":messages,"stream":False,"max_tokens":1000 if experience else 220,
+        payload = {"model":FLASH,"messages":messages,"stream":False,"max_tokens":1400 if experience else 512,
                    "response_format":{"type":"json_object"},"thinking":{"type":"disabled"}}
         try:
             async with asyncio.timeout(DELAI_GENERATION):
@@ -225,6 +243,8 @@ class Modele:
                     result = await asyncio.to_thread(_api, _key(), "/chat/completions", payload)
         except TimeoutError:
             raise ErreurGeneration("DeepSeek Flash a dépassé le délai de réponse.") from None
+        except ErreurGeneration:
+            raise
         except RuntimeError as exc:
             raise ErreurGeneration(str(exc)) from None
         try:
@@ -247,47 +267,113 @@ class Modele:
         return Replique(text, ton if isinstance(ton,str) and ton in TONS else "chaleureux",
                         avis_valide(obj.get("avis"), experience))
 
-    async def _stream(self, payload, user):
-        key=_key()
-        if not key: raise ErreurGeneration("Clé DeepSeek du projet absente.")
-        payload={**payload,"stream":True,"stream_options":{"include_usage":True}}
-        parser=JsonSpeech(); raw=""; first=True; tone="chaleureux"
-        privacy=bool(re.search(r"empreinte|biometri|donn[eé]es|enregistr|supprim|effac|confidential",simple(user)))
-        started=time.perf_counter()
+    async def _stream(self,payload,user):
+        """One structured attempt, one plain-speech recovery, no replay after speech was emitted."""
+        privacy=bool(re.search(r"empreinte|biometri|donn[eé]es|enregistr|supprim|effac|confidential|voix",simple(user)))
+        emitted=[];tone='chaleureux';started=time.perf_counter()
         emit('agent.start',agent='conversation',model=FLASH)
+        try:
+            for attempt in range(2):
+                plain=attempt==1
+                req=dict(payload,stream=True,stream_options={'include_usage':True})
+                if plain:
+                    system=req['messages'][0]['content'].replace(CONTRAT_AVIS,'')
+                    system=re.sub(r'Rends un objet JSON.*?Choisis texte',
+                        'Réponds uniquement par les paroles à prononcer, sans JSON ni annexe. Choisis texte',system,flags=re.S)
+                    req['messages']=[{'role':'system','content':system}]+req['messages'][1:]
+                    req.pop('response_format',None);req['max_tokens']=320
+                emit('llm.attempt',attempt=attempt+1,mode='plain_recovery' if plain else 'json')
+                try:
+                    async with asyncio.timeout(setting('LUMA_ATTEMPT_DEADLINE',3.5)):
+                        raw,finish,tone=await self._read_stream(req,privacy,emitted,plain,tone)
+                    if plain:
+                        text=parole_audible(raw,vie_privee=privacy)
+                        if not text:raise ErreurGeneration('Flash a renvoyé un contenu vide.','provider_blank')
+                        obj={'ton':tone,'texte':text}
+                    else:
+                        try:obj=json.loads(raw)
+                        except ValueError:
+                            # Keep a complete spoken field even when the optional opinion annex was truncated.
+                            match=re.search(r'"texte"\s*:\s*',raw)
+                            try:text,_=json.JSONDecoder().raw_decode(raw[match.end():]) if match else (None,0)
+                            except ValueError:text=None
+                            if not isinstance(text,str) or not text.strip():
+                                raise ErreurGeneration('Format Flash incomplet.','provider_json_truncated')
+                            obj={'texte':text,'ton':tone}
+                            emit('llm.recovered',reason='invalid_optional_annex',finish_reason=finish)
+                        if not isinstance(obj,dict) or not isinstance(obj.get('texte'),str) or not obj['texte'].strip():
+                            raise ErreurGeneration('Flash a renvoyé un objet sans paroles.','provider_json_schema')
+                    emit('agent.done',agent='conversation',attempts=attempt+1)
+                    return {'choices':[{'message':{'content':json.dumps(obj,ensure_ascii=False)}}]}
+                except asyncio.CancelledError:raise
+                except (httpx.HTTPError,TimeoutError,ErreurGeneration,ValueError) as exc:
+                    code=(exc.code if isinstance(exc,ErreurGeneration) else
+                          'provider_timeout' if isinstance(exc,(TimeoutError,httpx.TimeoutException)) else
+                          'provider_json_invalid' if isinstance(exc,ValueError) else 'provider_network')
+                    emit('llm.failure',attempt=attempt+1,code=code,spoken_sentences=len(emitted))
+                    logging.getLogger('uvicorn.error').warning('Luma Flash attempt=%d code=%s spoken_sentences=%d',attempt+1,code,len(emitted))
+                    if emitted:
+                        # No retry can repeat an already delivered phrase. Preserve only actual complete sentences.
+                        emit('llm.recovered',reason='kept_delivered_speech',code=code)
+                        emit('agent.done',agent='conversation',partial=True)
+                        obj={'ton':tone,'texte':' '.join(emitted)}
+                        return {'choices':[{'message':{'content':json.dumps(obj,ensure_ascii=False)}}]}
+                    if attempt==0 and code not in {'provider_http_401','provider_http_403'}:
+                        emit('llm.retry',code=code,mode='plain_speech');continue
+                    message={'provider_timeout':'Flash ne répond pas après la nouvelle tentative.',
+                             'provider_network':'Connexion à Flash interrompue après la nouvelle tentative.',
+                             'provider_http_401':'La clé Flash a été refusée.',
+                             'provider_http_403':'Accès au modèle Flash refusé.'}.get(code,'Flash n’a renvoyé aucune parole lisible après la nouvelle tentative.')
+                    raise ErreurGeneration(message,code) from None
+        finally:emit('metric',name='llm_total_ms',ms=(time.perf_counter()-started)*1000)
+
+    async def _read_stream(self,payload,privacy,emitted,plain,tone):
+        key=_key()
+        if not key:raise ErreurGeneration('Clé DeepSeek du projet absente.','provider_no_key')
+        raw='';finish=None;parser=JsonSpeech();plain_sent=0;first=True;status=None;t=time.perf_counter()
         try:
             async with self.http.stream('POST','https://api.deepseek.com/chat/completions',
                     json=payload,headers={'Authorization':'Bearer '+key}) as response:
-                if response.status_code!=200:
-                    raise ErreurGeneration(f"DeepSeek HTTP {response.status_code}.")
+                status=response.status_code
+                if status!=200:raise ErreurGeneration(f'DeepSeek HTTP {status}.','provider_http_'+str(status))
                 async for line in response.aiter_lines():
-                    if not line.startswith('data:'): continue
+                    if not line.startswith('data:'):continue
                     body=line[5:].strip()
-                    if body=='[DONE]': break
+                    if body=='[DONE]':break
                     obj=json.loads(body)
+                    if obj.get('error'):raise ErreurGeneration('Le fournisseur a interrompu son flux.','provider_stream_error')
                     usage=obj.get('usage')
-                    if isinstance(usage,dict): emit('usage',**{k:usage[k] for k in ('prompt_tokens','completion_tokens') if type(usage.get(k)) is int})
+                    if isinstance(usage,dict):emit('usage',**{k:usage[k] for k in ('prompt_tokens','completion_tokens') if type(usage.get(k)) is int})
                     choices=obj.get('choices') or []
-                    delta=(choices[0].get('delta',{}).get('content') or '') if choices else ''
-                    if not delta: continue
-                    if first:
-                        emit('metric',name='llm_first_token_ms',ms=(time.perf_counter()-started)*1000);first=False
+                    if not choices:continue
+                    finish=choices[0].get('finish_reason') or finish
+                    delta=choices[0].get('delta',{}).get('content') or ''
+                    if not delta:continue
+                    if first and delta.strip():emit('metric',name='llm_first_token_ms',ms=(time.perf_counter()-t)*1000);first=False
                     raw+=delta
-                    if len(raw)>32000: raise ErreurGeneration('Réponse trop longue.')
-                    match=re.search(r'"ton"\s*:\s*"([^"\\]+)"',raw)
-                    if match and match[1] in TONS: tone=match[1]
-                    for part in parser.add(delta):
+                    if len(raw)>32000:raise ErreurGeneration('Réponse Flash trop longue.','provider_size')
+                    if len(raw)>=128 and not raw.strip():raise ErreurGeneration('Réponse JSON remplacée par des espaces.','provider_blank_json')
+                    if plain:
+                        chunks=[]
+                        for match in re.finditer(r'[.!?…](?=\s|$)',raw[plain_sent:]):
+                            end=plain_sent+match.end();part=raw[plain_sent:end].strip()
+                            if len(part)>=12:chunks.append(part);plain_sent=end;break
+                    else:
+                        match=re.search(r'"ton"\s*:\s*"([^"\\]+)"',raw)
+                        if match and match[1] in TONS:tone=match[1]
+                        chunks=parser.add(delta)
+                    for part in chunks:
                         clean=parole_audible(part,vie_privee=privacy)
-                        if clean: emit('sentence',text=clean,ton=tone)
-            if not raw: raise ErreurGeneration('DeepSeek Flash a renvoyé une réponse vide.')
-            # Streaming content must still form a complete JSON object before publishing an opinion.
-            json.loads(raw)
-            emit('agent.done',agent='conversation')
-            return {'choices':[{'message':{'content':raw}}]}
-        except (httpx.HTTPError,ValueError) as exc:
-            raise ErreurGeneration('Réponse Flash interrompue ou délai réseau dépassé.') from None
+                        if clean:emitted.append(clean);emit('sentence',text=clean,ton=tone)
+            if not raw.strip():raise ErreurGeneration('Flash a terminé sans contenu lisible.','provider_blank')
+            if plain and raw[plain_sent:].strip():
+                clean=parole_audible(raw[plain_sent:].strip(),vie_privee=privacy)
+                if clean:emitted.append(clean);emit('sentence',text=clean,ton=tone)
+            return raw,finish,tone
         finally:
-            emit('metric',name='llm_total_ms',ms=(time.perf_counter()-started)*1000)
+            meta={'http_status':status,'finish_reason':finish,'chars':len(raw),'nonspace_chars':len(raw.strip()),'mode':'plain' if plain else 'json'}
+            emit('llm.finish',**meta)
+            logging.getLogger('uvicorn.error').info('Luma Flash transport %s',json.dumps(meta))
 
     async def close(self):
         await self.http.aclose()

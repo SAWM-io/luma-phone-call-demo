@@ -1,4 +1,4 @@
-# Luma real-time architecture · version 8
+# Luma real-time architecture · version 9
 
 ## Data flow
 
@@ -85,3 +85,15 @@ Supervision buffers are bounded in RAM. Text events are filtered to the active c
 Historical routing recognizes French recall variants and cancels an unrelated prefetch whether it is running or finished. Native `recall_deep(depth=320)` validates every returned evidence row before selecting a compact topic-relevant context. A generic callback uses a separate resume plan to avoid filtering out the previous subject by the words of a greeting. A zero-match named subject is reported as missing, rather than replaced by unrelated memories.
 
 `Journal.recall_local` searches up to 2,000 saved turns within the exact verified profile. Local dialogue has distinct provenance and includes accepted but not yet Cloud-confirmed words. Cancelled or failed answers no longer discard the verified user's utterance: the writer can call the documented SDK `remember` method for a user-only message. Existing native event IDs make retrying the same event idempotent. Legacy accepted records can recover their original receipts by replaying the same identifiers.
+
+## Version 9 speaker scopes and Flash recovery
+
+`interlocuteurs.py` maintains per-call worlds: the registered owner opens `person/private`; each unregistered voice opens its own `call/speaker/temporary` world; a separate call-level topic list carries only public product topics. Returning to a speaker restores the corresponding temporary history or registered-owner journal. Switching epochs invalidates selected private context and prefetches while retaining other speakers' in-memory references for this call. No global space-wide memory is exposed to an unknown voice.
+
+Local observations start alongside STT and can publish provisional hypotheses every half-second of audio. The final routing decision waits for the transcript and a usable sample. Temporary voices use up to three confidently associated references, a 0.70 match threshold and a 0.06 separation margin. This avoids treating a phonetic variation as a new person merely because it differs from the first sample. Unknown-world audio is accumulated separately; a native match can restore the owner after several short utterances. No audio from two distinct voice worlds is concatenated.
+
+Current speaker metadata is supplied to generation independently of historical utterances. A previous guest saying “I am ChatGPT” cannot override the next turn's verified owner. A declared name is labelled as declared. The supervision panel shows the actual active speaker and temporary/persistent scope.
+
+`modele.py` distinguishes authentication, HTTP, network, timeout, blank JSON, invalid JSON and truncated JSON. DeepSeek documents that JSON-mode non-JSON output can be replaced with spaces: [official JSON Output documentation](https://api-docs.deepseek.com/guides/json_mode/). The structured attempt is bounded by `LUMA_ATTEMPT_DEADLINE` (3.5 seconds by default); at most one plain-speech attempt follows when no speech has been emitted. Authentication failures and user cancellation are not retried. Complete speech survives a truncated optional opinion annex; incomplete trailing words are discarded, not invented. Diagnostic events/logs include counts, finish reason and failure category, never provider body text, keys or chain-of-thought.
+
+The local demo currently has one enrolled persistent owner. Other participants have distinct temporary contexts inside the call. Persistent multi-person enrolment, group authentication, overlapping-speaker separation and liveness are not claimed.

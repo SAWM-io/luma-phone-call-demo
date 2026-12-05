@@ -1,13 +1,14 @@
 'use strict';
 const el = id => document.getElementById(id);
 const device = document.querySelector('.device');
+let currentSpeakerName='',currentSpeakerKey='';
 const voiceStatus=document.createElement('p');
 voiceStatus.id='call-identity';voiceStatus.hidden=true;voiceStatus.setAttribute('role','status');
 el('guide').after(voiceStatus);
 function paintIdentity(){
   voiceStatus.hidden=!call||!answerReady;
   if(voiceStatus.hidden){voiceStatus.textContent='';return;}
-  const text=identity==='owner'?'Voix reconnue pour cet appel.':identity==='guest'?'Interlocuteur invité · identité du titulaire non confirmée.':'Reconnaissance en attente · environ 3 secondes de parole utile, en un ou plusieurs tours.';
+  const text=identity==='owner'?'Voix reconnue pour cet appel.':identity==='guest'?(currentSpeakerName?currentSpeakerName+' · nom déclaré, contexte séparé de cet appel.':'Autre voix · contexte séparé de cet appel.'):'Reconnaissance en attente · environ 3 secondes de parole utile, en un ou plusieurs tours.';
   if(voiceStatus.textContent!==text)voiceStatus.textContent=text;
 }
 const controls = {idle:'Faire sonner', preparing:'Préparation…', ringing:'Décrocher', opening:'Connexion…',
@@ -531,11 +532,17 @@ async function supervision(){
     el('metric-tokens').textContent=(r.usage?.prompt_tokens||0)+' entrée · '+(r.usage?.completion_tokens||0)+' sortie';
     el('metric-writes').textContent=[['queued','en file'],['accepted','reçus'],['confirmed','confirmés'],['failed','en échec']].map(([k,v])=>(r.writes?.[k]||0)+' '+v).join(' · ');
     el('supervisor-state').textContent=r.call?r.call.phase+' · '+r.call.identity:'Ligne au repos';
+    const worlds=el('speaker-worlds');worlds.replaceChildren();
+    const voices=r.call?.speakers||[];
+    if(!voices.length){const li=document.createElement('li');li.textContent='Aucun interlocuteur actif.';worlds.append(li);}
+    for(const voice of voices){const li=document.createElement('li');
+      li.textContent=(voice.active?'● ':'○ ')+(voice.declared_name||'Voix non nommée')+' · '+(voice.persistent?'profil Basira inscrit':'contexte temporaire de cet appel');
+      worlds.append(li);}
     const list=el('events');list.replaceChildren();
     for(const ev of (r.events||[]).slice(-35).reverse()){
       const li=document.createElement('li');
       const name=document.createElement('strong');name.textContent=ev.type;
-      const detail=document.createElement('span');detail.textContent=ev.agent||ev.error||(ev.state?(ev.state+(Number.isFinite(ev.score)?' · similarité '+ev.score.toFixed(3):'')):null)||ev.name||ev.text||(ev.sources?'sources : '+ev.sources.length:null)||ev.level||ev.turn_id?.slice(0,8)||'';
+      const detail=document.createElement('span');detail.textContent=ev.agent||ev.error||(ev.state?(ev.state+(Number.isFinite(ev.score)?' · similarité '+ev.score.toFixed(3):'')):null)||ev.name||ev.code||ev.text||(ev.sources?'sources : '+ev.sources.length:null)||ev.level||ev.turn_id?.slice(0,8)||'';
       const time=document.createElement('time');time.textContent=new Date(ev.at_ms).toLocaleTimeString('fr-FR');
       li.append(time,name,detail);
       if(ev.sources?.length){
@@ -582,7 +589,7 @@ async function finishClip(){
   try{
     let received=null,chain=Promise.resolve(),clip=null,ss=null,spoken=false,audioStarted=false;
     function sentence(row){
-      said=true;clearInterval(timer);spoken=true;
+      said=true;clearInterval(timer);spoken=true;note('Luma',row.text);
       // Synthesize the next sentence while the previous sentence is playing.
       const begun=performance.now();
       const buffer=voiceBuffer(row.text,row.ton,job.ctl.signal).catch(e=>{if(e.name!=='AbortError')note('Ligne','La voix locale est indisponible ; la réponse reste affichée.');return null;});
@@ -595,7 +602,7 @@ async function finishClip(){
           ss.done=new Promise(resolve=>ss.finish=resolve);speaker=ss;
         }
         if(speaker!==ss)return;
-        paint('speaking','Vous pouvez prendre la parole.');note('Luma',row.text);
+        paint('speaking','Vous pouvez prendre la parole.');
         clip=queueVoice(ss,audio,clip?.end||0);
         if(!audioStarted){
           audioStarted=true;sendMetric('speech_end_to_first_sound_ms',performance.now()-endedAt);
@@ -617,6 +624,7 @@ async function finishClip(){
         if(row.type==='sentence')sentence(row);
         if(row.type==='speaker'){
           if(row.identity==='guest'&&identity==='owner'){clearJournal();if(heardLogged)note('Vous',heardLogged);el('last-recall').textContent='Aucun';}
+          currentSpeakerName=row.name||'';currentSpeakerKey=row.speaker_id||row.identity||'';
           identity=['owner','guest'].includes(row.identity)?row.identity:'pending';paintIdentity();
         }
         if(row.type==='transcript'&&row.final){el('partial').textContent='';note('Vous',row.text);heardLogged=row.text;}
@@ -636,7 +644,8 @@ async function finishClip(){
     if(identity==='owner'&&r.identity!=='owner'){
       clearJournal();el('last-recall').textContent='Aucun';
     }
-    identity=['owner','guest'].includes(r.identity)?r.identity:'pending';paintIdentity();
+    currentSpeakerName=r.speaker_name||currentSpeakerName;currentSpeakerKey=r.speaker_id||currentSpeakerKey;
+    identity=r.speaker_state==='uncertain'?'pending':['owner','guest'].includes(r.identity)?r.identity:'pending';paintIdentity();
     if(r.enrolled_now===true){el('identity').textContent='Enregistrée chez Basira';if(info)info.migration=false;privacyCopy(false);}
     if(identity==='owner'&&Number.isFinite(r.recall_ms))el('last-recall').textContent=Math.round(r.recall_ms)+' ms';
     if(typeof r.heard==='string'&&heardLogged!==r.heard)note('Vous',r.heard);
@@ -662,7 +671,7 @@ function loadPending(){try{const p=JSON.parse(localStorage.getItem(pendingKey));
 function savePending(p){try{if(p)localStorage.setItem(pendingKey,JSON.stringify(p));else localStorage.removeItem(pendingKey);}catch{}}
 let pending=loadPending(), oldId=pending?.id||null;
 function cancelMedia(){if(take?.ws)take.ws.close();clearPickup();clearTimeout(silenceTimer);silenceTimer=null;generation++;work=null;answerReady=false;answering=false;stopRing();stopSpeech();releaseMic();for(const ctl of waiting)ctl.abort();waiting.clear();clearTimeout(callbackTimer);callbackTimer=null;liveSince=0;}
-function closeUtterances(){heardWaits.length=0;identity='pending';clearJournal();el('last-recall').textContent='Aucun';el('consent').checked=false;purgeConfirm=false;el('forget-info').hidden=true;el('forget-cancel').hidden=true;el('forget').textContent=forgetLabel();}
+function closeUtterances(){heardWaits.length=0;identity='pending';currentSpeakerName='';currentSpeakerKey='';clearJournal();el('last-recall').textContent='Aucun';el('consent').checked=false;purgeConfirm=false;el('forget-info').hidden=true;el('forget-cancel').hidden=true;el('forget').textContent=forgetLabel();}
 async function begin(wasCallback=false){
   if(busy||finishing||(!wasCallback&&state!=='idle')||(wasCallback&&state!=='callback'))return;
   const stamp=++seq;busy=true;call=null;cancelMedia();closeUtterances();paint('preparing',wasCallback?'Luma rappelle sur votre ligne locale…':'Ouverture de la ligne locale…');

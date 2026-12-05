@@ -50,9 +50,9 @@ def start():
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (STATE / "lancement.lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        if version() in (1,2,3,4,5,6,7):
+        if version() in (1,2,3,4,5,6,7,8):
             retire_ancienne_version()
-        if version()!=8:
+        if version()!=9:
             log = STATE / "service.log"
             fd = os.open(log, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
             with os.fdopen(fd,"ab") as out:
@@ -60,7 +60,7 @@ def start():
                     "--host","127.0.0.1","--port",str(PORT),"--no-access-log","--log-level","warning"],
                     stdin=subprocess.DEVNULL, stdout=out, stderr=out, cwd=HERE, start_new_session=True)
             for _ in range(80):
-                if version()==8:
+                if version()==9:
                     break
                 if child.poll() is not None:
                     raise SystemExit(f"Impossible d’ouvrir la ligne. Voir {log}")
@@ -69,7 +69,7 @@ def start():
                 raise SystemExit(f"La ligne tarde à répondre. Voir {log}")
     if "--sans-fenetre" not in sys.argv:
         chrome = Path("/Applications/Google Chrome.app")
-        cmd = ["/usr/bin/open", "-a", str(chrome), URL+"/?v=8"] if chrome.exists() else ["/usr/bin/open",URL+"/?v=8"]
+        cmd = ["/usr/bin/open", "-a", str(chrome), URL+"/?v=9"] if chrome.exists() else ["/usr/bin/open",URL+"/?v=9"]
         subprocess.run(cmd, check=True)
     print(URL, flush=True)
 

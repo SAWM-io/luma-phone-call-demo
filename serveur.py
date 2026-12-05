@@ -25,10 +25,11 @@ from identite import CONTACT_EXEMPLE, identite_declaree, simple
 from expression import Ton, hesitation, refus_net
 import numpy as np
 import experience_luma
-from temps_reel import EMIT, EXTERNAL, Supervision, MemoryRouter, emit, setting
+from temps_reel import EMIT, EXTERNAL, Supervision, MemoryRouter, emit, setting, SPEAKER
 from recherche import Recherche
 from audio_flux import TranscriptionFlux
 from continuite_vocale import ContinuiteVocale
+from interlocuteurs import MondesAppel
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_STATE = Path.home() / "Library/Application Support/SAWM/Appel local"
@@ -109,6 +110,12 @@ class Call:
     voice_prefetch: dict = field(default_factory=dict)
     voice_anchor: tuple | None = None
     anchor_task: asyncio.Task | None = None
+    owner_profile: str = ""
+    worlds: MondesAppel = field(default_factory=MondesAppel)
+    observations: dict = field(default_factory=dict)
+    latest_vector: tuple | None = None
+    recognition: str = "uncertain"
+    last_remote_voice: float = 0.0
     busy: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
@@ -397,7 +404,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
 
     @app.get("/api/ligne")
     async def line():
-        return {"service":"sawm-appel-vocal-local","version":8}
+        return {"service":"sawm-appel-vocal-local","version":9}
 
     @app.get("/api/status")
     async def status():
@@ -430,6 +437,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
             if c.voice_check: c.voice_check.cancel()
             c.profile = ""
             c.voice_anchor=None
+            c.owner_profile=''
+            c.worlds.clear()
+            for task in c.observations.values():task.cancel()
+            c.observations.clear()
             if c.anchor_task:c.anchor_task.cancel()
             c.anchor_task=None
             c.sample.clear()
@@ -580,7 +591,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
         epoch=c.epoch;profile=c.profile
         async def bind():
             vector=await continuity.embed(payload)
-            if call is c and c.phase!='termine' and c.epoch==epoch and c.identity=='owner' and c.profile==profile:
+            if call is c and c.phase!='termine' and c.owner_profile==profile:
                 c.voice_anchor=vector
         c.anchor_task=asyncio.create_task(bind())
         background_reads.add(c.anchor_task);c.anchor_task.add_done_callback(finished_read)
@@ -606,6 +617,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
         if profile and c.identity == "pending":
             journal.bind(profile)
             c.profile = profile
+            c.owner_profile=profile
+            c.worlds.save(c.current);c.worlds.active='owner'
+            c.recognition='basira';c.last_remote_voice=time.monotonic()
             c.identity = "owner"
             c.resume_due = c.reprise
             c.confirmation_due = added
@@ -618,26 +632,31 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
         c.voiced_frames = 0
         return bool(profile), added
 
-    def guest(c, name, declared=False):
+    def guest(c, name, declared=False, vector=None, conflict=False):
+        c.worlds.save(c.current)
+        previous=c.worlds.active
+        world=c.worlds.guest(vector if vector is not None else c.latest_vector,name,conflict)
+        world.claimed_other=world.claimed_other or declared
         c.declared_other=declared
-        c.epoch += 1
         c.verified_turn = False
-        c.voice_anchor=None
-        if c.anchor_task:c.anchor_task.cancel()
-        c.anchor_task=None
+        c.recognition='temporary_speaker'
+        if previous==world.key:
+            c.name=world.name;c.asked_name=not bool(c.name)
+            return ''
+        c.epoch+=1
         for task,_,_ in c.voice_prefetch.values(): task.cancel()
         c.voice_prefetch.clear()
         if c.resume_read: c.resume_read.cancel()
         if c.voice_check: c.voice_check.cancel()
-        emit('speaker',state='different',identity='guest')
+        emit('speaker',state='different',identity='guest',name=world.name,speaker_id=world.key,scope='temporary_call')
         supervision.event('speaker.changed',call_id=c.id,state='different',declared_name=name)
         c.voice_check = None
-        c.identity, c.name, c.profile = "guest", name, ""
+        c.identity, c.name, c.profile = "guest", world.name, ""
         c.asked_name = not bool(name)
         c.frozen = False
         c.sample.clear()
         c.voiced_frames = 0
-        c.current.clear()
+        c.current=list(world.history)
         c.cache.clear()
         c.resume_due = False
         c.resume_read = None
@@ -645,20 +664,55 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
         c.recall_context = None
         c.turns_since_recall = 0
         c.last_tone = "chaleureux"
-        if name:
+        if world.history:return ''
+        if world.name:
+            name=world.name
             return f"Ah, je pensais avoir {c.contact} au téléphone. Bonjour {name} ! Moi, c’est Luma. Vous avez une minute ?"
         return f"Ah, je croyais parler à {c.contact} ! C’est Luma. À qui ai-je le plaisir de parler ?"
 
     def note(c, turn_id, heard, said):
         c.current.extend([{"role":"user","content":heard,"audience":"guest","turn":turn_id},
                           {"role":"assistant","content":said,"audience":"guest","turn":turn_id}])
-        c.current[:] = c.current[-20:]
+        c.current[:] = c.current[-24:]
+        c.worlds.save(c.current)
+
+    async def restore_owner(c,remote=False):
+        state=await memory.readiness()
+        profile=state.get('profile') if state.get('enrolled') else None
+        if not profile or (c.owner_profile and profile!=c.owner_profile):return False
+        changed=c.identity!='owner'
+        if changed:
+            c.worlds.save(c.current)
+            c.epoch+=1
+            if c.resume_read:c.resume_read.cancel()
+            c.resume_read=None;c.recall_context=None;c.read_subject='';c.recall_subject=''
+            c.cache.clear();c.current.clear()
+        c.worlds.active='owner';c.owner_profile=c.profile=profile
+        c.identity='owner';c.name=None;c.declared_other=False;c.verified_turn=True
+        c.recognition='basira' if remote else 'local_owner'
+        if remote:c.last_remote_voice=time.monotonic()
+        c.resume_due=c.resume_due or changed
+        emit('speaker',state='known',identity='owner',name=c.contact,method=c.recognition,score=c.voice_score)
+        return True
+
+    async def observe_voice(c,clip):
+        if not continuity.available() or len(clip)<22400:return None
+        return await continuity.embed(clip)
+
+    async def local_verdict(c,clip,vector):
+        if c.voice_anchor is None:return {'decision':'uncertain','score':None}
+        if vector is not None and hasattr(continuity,'score'):return continuity.score(vector,c.voice_anchor)
+        return await continuity.check(clip,c.voice_anchor)
 
     async def dialogue(c, req):
         data = pcm(req.audio, 3200)
         stamp=time.perf_counter()
         c.verified_turn=False
         clip,voiced=useful_speech(data)
+        observation=c.observations.pop(req.turn_id,None)
+        if observation is None:
+            observation=asyncio.create_task(observe_voice(c,clip))
+            background_reads.add(observation);observation.add_done_callback(finished_read)
         streamed=c.transcripts.pop(req.turn_id,None)
         if isinstance(streamed,asyncio.Future):
             try: heard=(await asyncio.wait_for(asyncio.shield(streamed),.8)).strip()
@@ -672,6 +726,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
         if not heard and not brief_pickup:
             raise HTTPException(422, "Je n’ai pas entendu. Vous pouvez reprendre ?")
         claim = identite_declaree(heard, c.contact, reponse_prenom=c.identity=="guest" and c.asked_name)
+        try:c.latest_vector=await asyncio.wait_for(asyncio.shield(observation),.35)
+        except TimeoutError:c.latest_vector=None
         tools_task=asyncio.create_task(research.run(heard) if not MemoryRouter.explicit(heard) else asyncio.sleep(0,result=[]))
         async def generate(history, text, memories, reprise, **opts):
             try:
@@ -679,57 +735,61 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
             except TimeoutError:
                 tools_task.cancel();sources=[{'kind':'tool_error','text':'Recherche expirée, aucune information vérifiée.'}]
             token=EXTERNAL.set(tuple(sources))
-            try: return await model.expression(history,text,memories,reprise,**opts)
-            finally: EXTERNAL.reset(token)
+            speaker=SPEAKER.set({'speaker_id':c.worlds.active or 'uncertain',
+                'verified_name':c.contact if c.identity=='owner' and c.verified_turn else None,
+                'declared_name':c.name if c.identity=='guest' else None,'recognition':c.recognition,
+                'memory_scope':'person/private' if c.identity=='owner' and c.verified_turn else 'call/speaker/temporary',
+                'contexte_partage_appel':list(c.worlds.topics)})
+            try:return await model.expression(history,text,memories,reprise,**opts)
+            finally:EXTERNAL.reset(token);SPEAKER.reset(speaker)
         tools_task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
         owner_task=asyncio.current_task()
         owner_task.add_done_callback(lambda t: tools_task.cancel() if not tools_task.done() else None)
         ms, added, say = None, False, ""
         avis, preuves = None, ()
         ton = "chaleureux"
-        if c.identity != "guest" and (claim["decision"]=="autre" or
-              (c.asked_owner and re.fullmatch(r"non[\s.!?,]*",heard,re.I))):
-            say = guest(c, claim["prenom"], declared=True)
-        elif c.identity == "guest":
-            if c.reprise and claim["decision"] == "meme" and (c.asked_name or re.search(r"(?:je m'appelle|ici |moi c.est|c.est (?:bien )?moi)",heard,re.I)):
-                # A verbal claim merely restarts verification. No access to the contact's history yet.
-                c.identity, c.name, c.asked_name = "pending", None, False
-                c.declared_other=False
-                c.current.clear()
-                c.cache.clear()
-            elif claim["prenom"]:
-                c.name, c.asked_name = claim["prenom"], False
-        if (c.identity=='owner' or (c.identity=='guest' and not c.name and not c.declared_other)) and voiced>=150 and len(clip)>=96000 and claim['decision']!='autre':
-            before=(c.identity,c.profile,c.epoch)
-            voice_started=time.perf_counter()
-            try:
-                accepted=await asyncio.wait_for(identify(c,clip[:MAX_SAMPLE]),setting('LUMA_VOICE_DEADLINE',2.5))
-            except (ErreurMemoire,TimeoutError):
-                accepted=None
-                emit('agent.error',agent='speaker',error='Vérification indisponible : contexte privé fermé pour ce tour.')
-            active(c.id)
-            if before!=(c.identity,c.profile,c.epoch): raise HTTPException(409,'Le correspondant a changé.')
-            emit('metric',name='speaker_verification_ms',ms=(time.perf_counter()-voice_started)*1000)
-            if accepted:
-                if c.identity=='guest':
-                    state=await memory.readiness()
-                    c.identity,c.profile,c.name='owner',state.get('profile',''),None
-                    c.current.clear();c.cache.clear();c.recall_context=None;c.resume_due=True
-                c.verified_turn=True
-                if c.voice_anchor is None:anchor(c,clip[:MAX_SAMPLE])
-                emit('speaker',state='known',identity='owner',score=c.voice_score)
-            elif accepted is False and c.identity=='owner':
-                say=guest(c,None)
-        if c.identity=='owner' and not c.verified_turn and voiced>=35 and claim['decision']!='autre':
-            if c.anchor_task and not c.anchor_task.done():
-                with suppress(TimeoutError):await asyncio.wait_for(asyncio.shield(c.anchor_task),.25)
-            if c.voice_anchor is not None:
-                verdict=await continuity.check(clip,c.voice_anchor)
-                emit('speaker.continuity',state=verdict['decision'],score=verdict['score'],method='local_ephemeral')
-                if verdict['decision']=='match':
-                    c.verified_turn=True
-                    emit('speaker',state='known',identity='owner',score=verdict['score'],method='local_continuity')
-                elif verdict['decision']=='different':say=guest(c,None)
+        native_checked_this_turn=False
+        declared_other=claim['decision']=='autre' or (c.asked_owner and bool(re.fullmatch(r'non[\s.!?,]*',heard,re.I)))
+        verdict=await local_verdict(c,clip,c.latest_vector) if voiced>=35 else {'decision':'uncertain','score':None}
+        if declared_other:
+            # A contradictory declaration closes private context for this voice, but never disables future checks.
+            conflict=verdict['decision']=='match'
+            if c.voice_check is not None:conflict=True
+            elif voiced>=150 and c.voice_anchor is None and (c.reprise or c.owner_profile):
+                native_checked_this_turn=True
+                try:conflict=await asyncio.wait_for(identify(c,clip[:MAX_SAMPLE]),setting('LUMA_VOICE_DEADLINE',2.5))
+                except (ErreurMemoire,TimeoutError):pass
+            say=guest(c,claim['prenom'],declared=True,conflict=conflict)
+        else:
+            world=c.worlds.guests.get(c.worlds.active)
+            guest_changed=bool(world and world.anchor is not None and c.latest_vector is not None and sum(a*b for a,b in zip(world.anchor,c.latest_vector))<=.38)
+            conflict=bool(world and world.conflict_owner and claim['decision']!='meme' and not guest_changed)
+            accepted=None
+            if verdict['decision']=='match' and not conflict:
+                c.voice_score=verdict['score']
+                if await restore_owner(c):accepted=True
+            elif c.identity in ('owner','guest') and voiced>=150 and len(clip)>=96000:
+                before=(c.identity,c.profile,c.epoch)
+                t=time.perf_counter()
+                native_checked_this_turn=True
+                try:accepted=await asyncio.wait_for(identify(c,clip[:MAX_SAMPLE]),setting('LUMA_VOICE_DEADLINE',2.5))
+                except (ErreurMemoire,TimeoutError):
+                    emit('agent.error',agent='speaker',error='Vérification distante indisponible pour ce tour.')
+                active(c.id)
+                if before!=(c.identity,c.profile,c.epoch):raise HTTPException(409,'Le correspondant a changé.')
+                emit('metric',name='speaker_verification_ms',ms=(time.perf_counter()-t)*1000)
+                if accepted and not conflict:
+                    await restore_owner(c,remote=True)
+                    if c.voice_anchor is None:anchor(c,clip[:MAX_SAMPLE])
+                else:accepted=False if conflict else accepted
+            if not c.verified_turn and c.identity!='pending':
+                if accepted is False or verdict['decision']=='different' or c.identity=='guest':
+                    say=guest(c,None,vector=c.latest_vector,conflict=conflict)
+                    if claim['prenom']:c.name=claim['prenom'];c.asked_name=False
+            if c.identity=='guest' and claim['decision']=='meme' and not c.verified_turn:
+                c.identity='pending';c.name=None;c.asked_name=False;c.declared_other=False
+                c.sample.clear();c.voiced_frames=0;c.current.clear()
+        c.worlds.share(heard)
         c.waiting_line = hesitation(heard, c.last_tone, c.waiting_line)
         if c.identity == "pending" and refus_net(heard):
             c.voice_check = None
@@ -748,6 +808,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
                 c.frozen = True
                 try:
                     accepted, added = await verify(c)
+                    native_checked_this_turn=True
                 except ErreurMemoire as exc:
                     if "nouvelle prise" in str(exc):
                         c.frozen=False
@@ -760,6 +821,28 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
             elif len(c.sample)>=MAX_SAMPLE:
                 c.sample.clear()
                 c.voiced_frames=0
+
+        # Several short turns may supply the three seconds required by Basira, but only within
+        # the same confidently matched temporary voice world. Never concatenate different speakers.
+        if c.identity=='guest' and c.latest_vector is not None and voiced>=35:
+            world=c.worlds.guests.get(c.worlds.active)
+            if world:
+                room=MAX_SAMPLE-len(world.sample)
+                world.sample.extend(clip[:room]);world.voiced+=min(voiced,room//640)
+                if native_checked_this_turn:world.checked_bytes=len(world.sample)
+                if (not world.conflict_owner and not native_checked_this_turn and world.voiced>=150
+                        and len(world.sample)-world.checked_bytes>=96000):
+                    sample=bytes(world.sample);world.checked_bytes=len(sample)
+                    try:matched=await asyncio.wait_for(identify(c,sample),setting('LUMA_VOICE_DEADLINE',2.5))
+                    except (ErreurMemoire,TimeoutError):matched=None
+                    if matched:
+                        if world.claimed_other:
+                            world.conflict_owner=True
+                            emit('speaker.conflict',speaker_id=world.key,state='declared_identity_conflict')
+                        elif await restore_owner(c,remote=True):
+                            anchor(c,sample);say=''
+                    if len(world.sample)>=MAX_SAMPLE and not matched:
+                        world.sample.clear();world.voiced=0;world.checked_bytes=0
 
         if c.identity == "owner" and c.verified_turn:
             # Pre-verification turns are temporary and can include another speaker.
@@ -866,7 +949,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
         c.last_tone = ton
         return {"heard":heard,"say":say,"ton":ton,"identity":c.identity,"enrolled_now":added,"recall_ms":ms,
                 "speaker_state":"known" if c.verified_turn else "different" if c.identity=='guest' else "uncertain",
-                "memory_write":"queued" if c.identity=='owner' and c.verified_turn else "temporary"}
+                "memory_write":"queued" if c.identity=='owner' and c.verified_turn else "temporary",
+                "speaker_id":c.worlds.active,"speaker_name":c.contact if c.identity=='owner' and c.verified_turn else c.name,
+                "speaker_scope":"person/private" if c.identity=='owner' and c.verified_turn else "call/speaker/temporary"}
 
     @app.post("/api/dialogue")
     async def talk(req: Turn):
@@ -922,6 +1007,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
             supervision.event('turn.cancelled',call_id=c.id,turn_id=req.turn_id)
         if req.turn_id and (task := c.audio_tasks.get(req.turn_id)): task.cancel()
         if req.turn_id and (pre := c.voice_prefetch.pop(req.turn_id,None)): pre[0].cancel()
+        if req.turn_id and (task := c.observations.pop(req.turn_id,None)):task.cancel()
         for task in c.speech_tasks.get(req.turn_id or 'greeting',set()).copy(): task.cancel()
         return {"ok":True}
 
@@ -978,7 +1064,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
                        'accepted':sum(n for sent,ok,n in rows if sent and ok==0),
                        'confirmed':sum(n for _,ok,n in rows if ok==1),
                        'failed':sum(n for _,ok,n in rows if ok==-1)}
-        out['call']={'id':call.id,'phase':call.phase,'identity':call.identity,'epoch':call.epoch} if call else None
+        out['call']={'id':call.id,'phase':call.phase,'identity':call.identity,'epoch':call.epoch,'speaker_id':call.worlds.active,'recognition':call.recognition,'topics':call.worlds.topics,'speakers':([{'speaker_id':'owner','declared_name':call.contact,'persistent':True,'scope':'person/private','active':call.worlds.active=='owner'}] if call.owner_profile else [])+call.worlds.view()} if call else None
         return out
 
     @app.post('/api/metrics')
@@ -1009,7 +1095,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
             except asyncio.CancelledError: raise
             except Exception as exc:
                 detail=exc.detail if isinstance(exc,HTTPException) else str(exc) if isinstance(exc,RuntimeError) else 'Erreur du dialogue.'
-                record(c,req.turn_id,'turn.error',{'error':detail,'code':type(exc).__name__})
+                record(c,req.turn_id,'turn.error',{'error':detail,'code':getattr(exc,'code',type(exc).__name__)})
                 await queue.put({'type':'error','detail':detail,'code':'generation_indisponible' if isinstance(exc,ErreurGeneration) else 'dialogue_error'})
             finally:
                 EMIT.reset(token)
@@ -1033,7 +1119,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
         if not re.fullmatch(r'(127\.0\.0\.1|localhost)(:\d{1,5})?',host) or origin!='http://'+host:
             await ws.close(code=1008);return
         await ws.accept()
-        c=None;helper=None;tid=None;pending=None;epoch=None;stream_audio=bytearray();last_voice_scan=0
+        c=None;helper=None;tid=None;pending=None;epoch=None;stream_audio=bytearray();last_voice_scan=0;last_local_scan=0
         try:
             obj=await asyncio.wait_for(ws.receive_json(),3)
             c=active(obj.get('call_id'));tid=obj.get('turn_id','');epoch=c.epoch
@@ -1063,7 +1149,22 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
                         if c.epoch!=epoch: break
                         await helper.feed(msg['bytes'])
                         stream_audio.extend(msg['bytes'])
-                        if (c.reprise and not c.declared_other and tid not in c.voice_prefetch and
+                        previous=c.observations.get(tid)
+                        if len(stream_audio)-last_local_scan>=16000 and (previous is None or previous.done()):
+                            last_local_scan=len(stream_audio)
+                            local_clip,local_frames=useful_speech(bytes(stream_audio[-64000:]))
+                            if local_frames>=35:
+                                async def scan(payload):
+                                    vector=await observe_voice(c,payload)
+                                    if vector and c.voice_anchor and c.epoch==epoch:
+                                        score=sum(a*b for a,b in zip(vector,c.voice_anchor))
+                                        supervision.event('speaker.preview',call_id=c.id,turn_id=tid,epoch=epoch,
+                                            candidate='owner' if score>=.70 else 'other' if score<=.38 else 'uncertain',
+                                            score=score,provisional=True)
+                                    return vector
+                                c.observations[tid]=asyncio.create_task(scan(local_clip))
+                                background_reads.add(c.observations[tid]);c.observations[tid].add_done_callback(finished_read)
+                        if (c.reprise and tid not in c.voice_prefetch and
                                 len(stream_audio)-last_voice_scan>=16000):
                             last_voice_scan=len(stream_audio)
                             sample,frames=useful_speech(bytes(stream_audio[-MAX_SAMPLE:]))

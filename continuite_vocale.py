@@ -95,6 +95,10 @@ class ContinuiteVocale:
     async def check(self,pcm,anchor):
         vector=await self.embed(pcm)
         if not vector or not anchor:return {'decision':'uncertain','score':None}
+        return self.score(vector,anchor)
+
+    @staticmethod
+    def score(vector,anchor):
         score=sum(a*b for a,b in zip(vector,anchor))
         return {'decision':'match' if score>=MATCH else 'different' if score<=DIFFERENT else 'uncertain','score':score}
 

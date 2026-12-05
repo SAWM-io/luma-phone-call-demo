@@ -156,3 +156,5 @@ body[data-state]:not([data-state="idle"], [data-state="unavailable"]) .hero .int
 .events details{grid-column:2/-1;color:#555}.events details p{line-height:1.6}.events details a{color:inherit;text-decoration:underline}
 
 .supervisor-intro{color:var(--muted)}.telemetry{background:var(--rule);border-color:var(--rule)}.telemetry>div{background:#111}.telemetry dt{color:var(--muted)}.telemetry dd{color:var(--ink)}.events{border-color:var(--rule)}.events li{border-color:#292929}.events span,.events details{color:var(--copy)}.events time{color:var(--muted)}
+
+.speaker-scopes{padding:1rem 0 1.4rem}.speaker-scopes p{font-size:.75rem;color:var(--muted)}.speaker-scopes ul{display:flex;flex-wrap:wrap;gap:.6rem;list-style:none;padding:0}.speaker-scopes li{border:1px solid var(--rule);padding:.6rem .8rem;font-size:.78rem;color:var(--copy);border-radius:4px}
