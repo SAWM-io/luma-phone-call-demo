@@ -1,4 +1,4 @@
-# Luma real-time architecture · version 14
+# Luma real-time architecture · version 15
 
 ## Data flow
 
@@ -131,3 +131,12 @@ Current-call follow-ups use the live thread immediately. A private owner cache c
 The existing rolling voice comparison now emits a separate WebSocket `speaker_hint`, containing the turn ID, candidate name, cosine similarity and provisional flag. The browser accepts it only for the current capture/processing turn, ignores hints after final attribution, and clears them at reset/end. Hints never mutate speaker identity, memory scope or personal access. Final transcript rows carry their turn IDs for later correction.
 
 Up to 40 active finalized-audio proofs and 40 late label updates are retained per call. The bounded, non-evicted turn registry binds the first finalized-audio digest to its turn ID, including interrupted requests; reusing that ID with different audio is rejected before routing. Same-audio retries cannot reset a previously frozen attribution decision. Eligibility is frozen only after transcription/declaration parsing: the row must still be unnamed, unverified and free of declared-other/identity conflicts. A late successful native receipt must match the entire useful finalized utterance, not a prefix, sliding window or concatenated sample. Early receipts wait for that eligibility decision. A valid correction changes only the corresponding shared-ledger/display label; it does not switch the active caller, rewrite the personal journal or retrieve memories retroactively. Labels and receipts cannot cross call boundaries. Short fragments remain unknown when the evidence is insufficient; overlapping-speaker diarization is not claimed.
+
+
+## Version 15: stable temporary guest references
+
+Each declared guest owns a call-local canonical voice reference that remains fixed, plus at most three coherent variants. Every match competes with the owner and other guests at the existing 0.70 similarity and 0.06 separation thresholds. An uncertain or missing observation routes through the shared, unnamed call context without creating a competing voice world, copying a guest history or learning its audio. The first declared reference may arrive late: it is bound only to the original call/turn, immutable full-audio digest and guest object, without changing the active caller or private scope.
+
+Final routing reuses one full-utterance embedding future, waiting at most 750 ms after transcription. A timeout abstains; it never invokes a second owner-only scalar comparison. A strong guest match avoids repeatedly checking that same long guest sentence against the remote owner. Explicit owner-return verification and conflict handling remain in place. Late full-audio local matching can rename an unnamed shared transcript row to an existing named guest, with `verified=false`; it cannot authorize persistent memory or change the current caller.
+
+The model receives an explicit per-turn attribution state: verified owner, locally followed guest, declared name or unassigned. The browser distinguishes a declared name from “voix suivie dans cet appel” and shows whether a temporary guest reference is ready. Diagnostics retain numeric best/owner similarity and reference counts without names, vectors or audio. These references remain in RAM for one call and are cleared at hangup; persistent multi-person enrollment and overlapping-speaker diarization are not implemented.

@@ -170,6 +170,16 @@ class FilAppel:
             return True
         return False
 
+    def relabel_guest_user(self, turn_id, speaker_id, label):
+        """Apply exact-audio local continuity without declaring a verified identity."""
+        if not isinstance(speaker_id,str) or not speaker_id.startswith('speaker_') or not isinstance(label,str):return False
+        for row in self._events:
+            if row['turn_id']!=turn_id or row['role']!='user':continue
+            if row['verified'] or row['label'] not in {'Voix non attribuée','Interlocuteur non attribué'}:return False
+            row.update(speaker_id=speaker_id[:100],label=label[:80],verified=False,recognition='local_guest')
+            return True
+        return False
+
     def propose(self, turn_id, text):
         """Register server-known generated speech; registration does not expose it."""
         text = self._text(text)

@@ -18,7 +18,9 @@ from modele import ErreurGeneration
 class Continuity(NoContinuity):
     decision='match'
     def available(self):return True
-    async def embed(self,_):return (1.,)+(0.,)*255
+    async def embed(self,_):
+        score=1. if self.decision=='match' else 0. if self.decision=='different' else .5
+        return (score,(1-score*score)**.5)+(0.,)*254
     async def check(self,pcm,anchor):return {'decision':self.decision,'score':.88 if self.decision=='match' else .2 if self.decision=='different' else .5}
 
 class Routing(unittest.TestCase):

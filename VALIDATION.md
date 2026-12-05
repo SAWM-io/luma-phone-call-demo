@@ -117,3 +117,14 @@ A separate three-turn run used real Apple French transcription, WeSpeaker and De
 The progressive-speaker integration suite passes seven cases: exact late full-utterance correction without scope/journal changes; named-guest protection; native prefix rejection for a longer final utterance; stale receipt rejection across calls; and receipt arrival before final transcription followed by an explicit guest declaration. Two further regressions cover interrupted-generation retries with different audio and immutable binding after event trimming/capacity refusal. The full regression suite has 164 tests.
 
 Chrome fixtures verify live provisional names, unchanged memory authority, stale-turn/finalized-turn hint rejection, exact late row correction and cross-call update rejection, with zero JavaScript errors. The full call regression also passes. These are synthetic/simulated tests and do not establish human recognition accuracy. Short words and overlapping voices may remain unknown. No neighbouring utterance is used as a substitute for exact voice proof.
+
+
+## Version 15 · stable guest references and safe slow comparisons
+
+All 187 Python regression tests pass.
+
+The guest-continuity suite covers delayed introduction, competing owner/guest vectors, long matched-guest turns without repeated native owner checks, exact late binding to the original guest, late unknown-row correction without current-scope changes, call reset, ambiguous voices, late declaration conflicts and the 12-second embedding limit. The historical version 14 source reproduced both the lost guest ID and false owner assignment under a controlled 400 ms embedding delay. Thirteen reference-unit cases cover canonical retention, bounded coherent variants, abstention, owner competition and alias reuse after a neutral turn. Eleven trace tests verify bounded numeric summaries and removal of private fields.
+
+An isolated acoustic probe used the real WeSpeaker worker and local Thomas/Amélie synthetic speech for owner → guest → guest follow-up → owner → guest return. The guest retained one speaker ID and its declared ChatGPT name, with cosine similarities 0.8908 and 0.9201 on different sentences; the returning owner scored 0.9409. Guest generations received no owner memories. Basira and model adapters were synthetic for this probe; no microphone, human voiceprint or cloud write was used.
+
+Chrome speaker fixtures pass, including the temporary guest badge, ready reference status and exact late guest labels without identity authorization. The full Chrome call regression passes with zero JavaScript errors. Guest signatures remain call-local RAM references and are cleared at hangup; these tests do not establish human recognition accuracy, overlap separation or persistent multi-person recognition.

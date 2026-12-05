@@ -56,9 +56,9 @@ function note(who,text){
   el('transcript').scrollTop=el('transcript').scrollHeight;
   return row;
 }
-function labelSpeaker(row,name,verified=false){
+function labelSpeaker(row,name,verified=false,recognition=''){
   if(!row)return;
-  row.className='user';row.querySelector('b').textContent=name?(name+(verified?' · voix reconnue':' · nom déclaré')):'Interlocuteur non attribué';
+  row.className='user';row.querySelector('b').textContent=name?(name+(verified?' · voix reconnue':recognition==='local_guest'?' · voix suivie dans cet appel':' · nom déclaré')):'Interlocuteur non attribué';
 }
 function hideUnplayedReplies(){
   for(const row of el('transcript').children){
@@ -621,6 +621,8 @@ async function supervision(){
         const row=el('transcript').querySelector('[data-turn-id="'+CSS.escape(update.turn_id)+'"]');
         if(row&&update.verified===true&&update.source==='native_full_utterance'){
           labelSpeaker(row,update.name,true);row.title='Attribution confirmée ensuite pour cet extrait complet ; le dossier actif n’a pas été modifié.';
+        }else if(row&&update.verified===false&&update.source==='local_full_utterance'&&update.recognition==='local_guest'){
+          labelSpeaker(row,update.name,false,'local_guest');row.title='Voix invitée retrouvée pour cet extrait complet, uniquement dans cet appel ; aucun dossier privé ouvert.';
         }
       }
     }
@@ -636,6 +638,7 @@ async function supervision(){
     if(!voices.length){const li=document.createElement('li');li.textContent='Aucun interlocuteur actif.';worlds.append(li);}
     for(const voice of voices){const li=document.createElement('li');
       li.textContent=(voice.active?'● ':'○ ')+(voice.declared_name||'Voix non nommée')+' · '+(voice.persistent?'profil Basira inscrit':'contexte temporaire de cet appel');
+      if(!voice.persistent&&typeof voice.voice_ready==='boolean')li.textContent+=voice.voice_ready?' · référence vocale prête ('+voice.reference_count+')':' · référence vocale en cours';
       worlds.append(li);}
     const tracking=r.voice_tracking||{},matches=el('voice-matches');matches.replaceChildren();
     const timeLabel=name=>Number.isFinite(r.metrics?.[name]?.p50)?Math.round(r.metrics[name].p50)+' ms':'—';
@@ -646,7 +649,7 @@ async function supervision(){
     for(const ev of (r.trace||[]).slice(-24).reverse()){
       const li=document.createElement('li'),at=document.createElement('time'),stage=document.createElement('strong'),detail=document.createElement('span');
       at.textContent=new Date(ev.at_ms).toLocaleTimeString('fr-FR');stage.textContent=ev.stage||ev.type;
-      detail.textContent=[Number.isFinite(ev.ms)?Math.round(ev.ms)+' ms':'',ev.speaker_id||'',ev.reason||ev.status||ev.decision||'',ev.cache_hit===true?'cache disponible':''].filter(Boolean).join(' · ');
+      detail.textContent=[Number.isFinite(ev.ms)?Math.round(ev.ms)+' ms':'',ev.speaker_id||'',ev.reason||ev.status||ev.decision||'',Number.isFinite(ev.best_score)?'ressemblance '+ev.best_score.toFixed(3):'',Number.isFinite(ev.reference_count)?ev.reference_count+' référence(s)':'',ev.cache_hit===true?'cache disponible':''].filter(Boolean).join(' · ');
       li.append(at,stage,detail);trace.append(li);
     }
     const download=el('trace-download');download.hidden=!r.call?.id;
@@ -755,7 +758,7 @@ async function finishClip(){
           if(row.identity==='guest'&&identity==='owner')el('last-recall').textContent='Aucun';
           currentSpeakerName=row.name||'';currentSpeakerKey=row.speaker_id||row.identity||'';
           identity=['owner','guest'].includes(row.identity)?row.identity:'pending';paintIdentity();
-          labelSpeaker(heardRow,currentSpeakerName,identity==='owner');
+          labelSpeaker(heardRow,currentSpeakerName,identity==='owner',row.recognition);
         }
         if(row.type==='transcript'&&row.final){el('partial').textContent='';heardRow=note('Vous',row.text);heardRow.dataset.turnId=job.id;heardLogged=row.text;}
         if(row.type==='result')received=row;
@@ -779,11 +782,11 @@ async function finishClip(){
     if(currentSpeakerKey&&nextSpeaker!==currentSpeakerKey)hideUnplayedReplies();
     currentSpeakerName=r.speaker_name||currentSpeakerName;currentSpeakerKey=nextSpeaker;
     identity=r.speaker_state==='uncertain'?'pending':['owner','guest'].includes(r.identity)?r.identity:'pending';paintIdentity();
-    labelSpeaker(heardRow,r.speaker_name,identity==='owner');
+    labelSpeaker(heardRow,r.speaker_name,identity==='owner',r.recognition);
     if(r.enrolled_now===true){el('identity').textContent='Enregistrée chez Basira';if(info)info.migration=false;privacyCopy(false);}
     if(identity==='owner'&&Number.isFinite(r.recall_ms))el('last-recall').textContent=Math.round(r.recall_ms)+' ms';
     if(typeof r.heard==='string'&&heardLogged!==r.heard){
-      const row=note('Vous',r.heard);row.dataset.turnId=job.id;labelSpeaker(row,r.speaker_name,identity==='owner');
+      const row=note('Vous',r.heard);row.dataset.turnId=job.id;labelSpeaker(row,r.speaker_name,identity==='owner',r.recognition);
     }
     if(typeof r.say==='string'&&!r.stream_spoken)await speakLine(r.say,stamp,version,r.ton,r.segment_id);
     el('partial').textContent='';

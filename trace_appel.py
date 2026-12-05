@@ -24,7 +24,7 @@ turn.start turn.started turn.done turn.complete turn.cancelled turn.error
 speaker speaker.preview speaker.scores speaker.changed speaker.verified
 speaker.native_receipt speaker.prefetch speaker.conflict speaker.assigned
 speaker.pending speaker.error speaker.native_error
-speaker.relabelled
+speaker.relabel speaker.relabelled speaker.reference
 memory.query memory.result memory.error memory.prefetch memory.confirmed
 memory.started memory.done memory.wait memory.cache memory.reuse memory.route
 memory.timeout memory.cancelled context.append context.snapshot context.build
@@ -64,7 +64,7 @@ scope_changed speaker_changed topic_changed expired stale_scope unavailable
 pending cancelled verified_owner invalid_optional_annex kept_delivered_speech
 provider_timeout read_timeout deadline cache_hit cache_miss explicit_history
 shared_continuation cache_warm insufficient_audio ambiguous different_voice
-late_receipt matched missing_reference buffer_full io_error
+late_receipt matched missing_reference buffer_full io_error final_audio
 """.split())
 CODES = frozenset("""
 provider_timeout provider_network provider_blank_json provider_blank
@@ -90,11 +90,11 @@ COUNTS = frozenset("""
 source_count sources_count context_events_count participant_count
 received played queued count history_turns shared_turns private_sources
 shared_events attempt attempts spoken_sentences prompt_tokens completion_tokens
-chars nonspace_chars candidate_count
+chars nonspace_chars candidate_count reference_count guest_count
 """.split())
 DURATIONS = frozenset({"ms", "elapsed_ms", "wait_ms", "backend_ms", "duration_ms",
-                       "cache_age_ms", "sample_ms"}) | {s for s in STAGES if s.endswith("_ms")}
-RATIOS = frozenset({"score", "margin", "threshold", "match_threshold", "margin_threshold"})
+                       "cache_age_ms", "sample_ms", "voiced_ms"}) | {s for s in STAGES if s.endswith("_ms")}
+RATIOS = frozenset({"score", "best_score", "owner_score", "margin", "threshold", "match_threshold", "margin_threshold"})
 
 
 class TraceAppel:

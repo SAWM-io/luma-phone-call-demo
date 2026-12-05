@@ -14,6 +14,8 @@ Version 13 keeps one attributed live call thread across speaker changes. Each ca
 
 Version 14 displays provisional speaker names alongside the live transcription while speech is arriving. These hints never grant personal-memory access. A late native receipt may correct an earlier unnamed transcript line only when it verifies that entire finalized utterance under the same call/profile; prefixes, mixed samples and declared-name conflicts cannot do so. Retagging changes the shared display/ledger only, never the active caller or personal journal. Very short or overlapping speech can remain unattributed.
 
+Version 15 fixes guest-reference fragmentation and the slow-comparison fallback. A declared guest keeps a fixed call-local canonical reference; uncertain speech stays unnamed instead of creating competing voice groups. Late exact-turn embeddings can seed that guest or correct an unnamed shared row without opening personal memory. Final routing always compares all known voices, and the UI separates a declared name from a voice followed during this call. Guest signatures are temporary and cleared at hangup.
+
 ## What runs continuously
 
 The microphone remains active while Luma speaks. An AudioWorklet applies adaptive speech detection and an echo-reference filter. PCM is sent over a local WebSocket to Apple SpeechAnalyzer, which emits partial transcripts. DeepSeek Flash streams its JSON response; only the spoken-text field reaches synthesis. Kokoro generates sentences ahead of playback, and the browser schedules them on the same AudioContext timeline. Interruption stops queued audio and cancels the obsolete generation and synthesis tasks.

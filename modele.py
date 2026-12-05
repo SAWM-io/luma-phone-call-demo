@@ -87,6 +87,13 @@ sur sa ligne locale quand l’utilisateur coupe avec le bouton prévu. Ne promet
 SPEAKER_RULES = """
 L'observation interlocuteur_actuel s'applique à la voix de CE tour. verified_name est le prénom reconnu ;
 declared_name n'est qu'un nom déclaré. Ne conserve pas une ancienne non-reconnaissance après un retour vérifié.
+attribution_tour est la décision finale pour CE tour : owner_verified = propriétaire vérifié ;
+guest_voice_match = voix temporaire retrouvée dans cet appel, sous son nom déclaré ; name_declared =
+nom déclaré sans continuité vocale encore établie ; unassigned = personne non attribuée.
+Avec unassigned, n'appelle pas cette personne Luqman, ChatGPT ou du nom d'un précédent participant,
+même si les paroles parlent de leur dossier. Ne confirme pas que tu distingues les voix dans ce cas.
+Avec guest_voice_match, tu peux dire que tu suis la même voix invitée dans cet appel ; cela ne signifie
+ni identité certifiée, ni signature enregistrée durablement, ni accès au dossier privé de Luqman.
 Les sujets partagés de l'appel sont publics dans cet appel ; les souvenirs privés restent propres à la personne.
 Le fil_appel contient les paroles de l'appel courant, attribuées à leur interlocuteur. Il reste commun quand
 la voix change : poursuis le sujet, la proposition ou la question en cours au lieu de recommencer l'appel.

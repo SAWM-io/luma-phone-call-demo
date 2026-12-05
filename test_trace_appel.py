@@ -57,6 +57,45 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(t.snapshot('call-a')[0]['epoch'], 1)
         self.assertFalse(t.path.exists())
 
+    def test_speaker_summaries_keep_numeric_evidence_without_voice_content(self):
+        t = TraceAppel(self.root)
+        kinds = ('speaker.scores', 'speaker.preview', 'speaker.relabel',
+                 'speaker.relabelled', 'speaker.reference')
+        for epoch, kind in enumerate(kinds):
+            row = t.event(kind, call_id='a', epoch=epoch, speaker_id='owner',
+                          best_score=.85671234, owner_score=.21567891,
+                          reference_count=4, guest_count=2, voiced_ms=1435.1256,
+                          label='PRIVATE_SENTINEL', content='PRIVATE_SENTINEL',
+                          audio=b'PRIVATE_SENTINEL', vectors=[[.1,.2]],
+                          voice_vector=[.1,.2], api_key='sk_car_PRIVATE_SENTINEL')
+            self.assertEqual(row['type'], kind)
+            self.assertEqual(row['best_score'], .856712)
+            self.assertEqual(row['owner_score'], .215679)
+            self.assertEqual(row['reference_count'], 4)
+            self.assertEqual(row['guest_count'], 2)
+            self.assertEqual(row['voiced_ms'], 1435.126)
+            self.assertEqual(row['redacted_fields'], 6)
+        t.flush()
+        serialized = json.dumps(t.snapshot('a')) + t.path.read_text()
+        self.assertNotIn('PRIVATE_SENTINEL', serialized)
+        self.assertNotIn('sk_car_', serialized)
+        for forbidden in ('"label"', '"content"', '"audio"', '"vectors"', '"voice_vector"'):
+            self.assertNotIn(forbidden, serialized)
+        self.assertEqual([r['type'] for r in t.snapshot('a')], list(kinds))
+
+    def test_speaker_summary_values_retain_strict_numeric_bounds(self):
+        t = TraceAppel(self.root, persist=False)
+        for bad in (math.inf, math.nan, -1.1, 1.1, True, 'PRIVATE_SENTINEL'):
+            row = t.event('speaker.scores', call_id='a', best_score=bad, owner_score=bad)
+            self.assertNotIn('best_score', row)
+            self.assertNotIn('owner_score', row)
+        for bad in (-1, 1.5, True, 'PRIVATE_SENTINEL'):
+            row = t.event('speaker.reference', call_id='a', reference_count=bad, guest_count=bad)
+            self.assertNotIn('reference_count', row)
+            self.assertNotIn('guest_count', row)
+        for bad in (-1, math.inf, True, 'PRIVATE_SENTINEL'):
+            self.assertNotIn('voiced_ms', t.event('speaker.preview', call_id='a', voiced_ms=bad))
+
     def test_unknown_text_fields_and_kinds_cannot_escape_as_labels(self):
         t = TraceAppel(self.root, persist=False)
         row = t.event('PRIVATE_SENTINEL', call_id='a', stage='PRIVATE_SENTINEL',
