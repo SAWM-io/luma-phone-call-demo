@@ -45,7 +45,8 @@ class MondesAppel:
         t=text.casefold()
         rules=[('lampe','lampe de bureau rechargeable'),('autonomie','autonomie de la lampe'),
                ('luminos','luminosité'),('températ','effet de la température'),('froid','usage par temps frais'),
-               ('terrasse','usage sur une terrasse'),('extérieur','usage extérieur')]
+               ('terrasse','usage sur une terrasse'),('extérieur','usage extérieur'),
+               ('renouvel','date de renouvellement d’un forfait')]
         for word,label in rules:
             if word in t and label not in self.topics:self.topics.append(label)
         self.topics=self.topics[-8:]

@@ -28,6 +28,12 @@ def meme_prenom(a, b):
     return re.fullmatch(motif_prenom(b), simple(a)) is not None
 
 
+def nom_declare(word):
+    if re.fullmatch(r"chat\s*gpt",word,re.I):return "ChatGPT"
+    words=word.split()
+    return " ".join([words[0].title(),*words[1:]])
+
+
 def identite_declaree(texte, attendu=CONTACT_EXEMPLE, *, reponse_prenom=False):
     texte = texte.strip().replace("’","'")
     norm = simple(texte)
@@ -39,7 +45,9 @@ def identite_declaree(texte, attendu=CONTACT_EXEMPLE, *, reponse_prenom=False):
                   or re.search(r"\b(?:quelqu'un d'autre (?:a l'appareil|au telephone)|(?:il|elle) (?:n'est pas|est pas) (?:ici|la|disponible)|vous (?:avez fait|faites) (?:un )?faux numero)\b",norm))
     # Preserve case for ambiguous « je suis ... » forms (e.g. « je suis intéressé »).
     attendu_brut = re.escape(attendu.replace("’", "'")).replace(r"\ ", r"[ -]+").replace(r"\-", r"[ -]+")
-    name_expr = r"(" + attendu_brut + r"(?![-']?[^\W\d_])|[^\W\d_]+(?:[-'][^\W\d_]+)*)"
+    # Keep a spelled initialism attached to the declared name (e.g. Chat GPT),
+    # without consuming the ordinary words that follow a first name.
+    name_expr = r"(" + attendu_brut + r"(?![-']?[^\W\d_])|[^\W\d_]+(?:[-'][^\W\d_]+)*(?:\s+(?:(?-i:[A-Z]{2,8})|gpt)(?![^\W\d_]))?)"
     blocked = set("a ah ai allez allo alors assez aussi avec bien bon bonjour bonsoir ca ce cela chez comme comment content contente curieux curieuse d dans de demande depuis disponible du elle en encore enchante enchantee fatigue fatiguee fan heureux ici il interesse interessee interessees interesses interesses justement l la le les leur lui ma mais me merci mon moi n ne non nous on ou oui pas persuade peut plutot pour pret prete ravi ravie sa satisfait satisfaite son sur tellement toujours tres tu un une vous vrai vraiment votre".split())
     found = None
     for m in re.finditer(r"\b(je m'appelle|mon pr[ée]nom (?:est|c'est)|moi[,]? c'est|ici c'est|c'est|je suis|ici)\s+" + name_expr,texte,re.I):
@@ -52,10 +60,10 @@ def identite_declaree(texte, attendu=CONTACT_EXEMPLE, *, reponse_prenom=False):
         if not (explicit or word[0].isupper() or meme_prenom(word,attendu) or
                 (reponse_prenom and re.match(r"\s*(?:[.!?,]|$)",texte[m.end():]))):
             continue
-        found = word.title()
+        found = nom_declare(word)
     lone = re.fullmatch(r"\s*"+name_expr+r"(?:\s+[àa] l'appareil)?[\s.!?]*",texte,re.I) if reponse_prenom else None
     if not found and lone and simple(lone.group(1)) not in blocked:
-        found=lone.group(1).title()
+        found=nom_declare(lone.group(1))
     if denied:
         return {"decision":"autre","prenom":found if found and not meme_prenom(found,attendu) else None}
     return {"decision":("meme" if meme_prenom(found,attendu) else "autre") if found else "aucune","prenom":found}

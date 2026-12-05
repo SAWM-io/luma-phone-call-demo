@@ -467,5 +467,7 @@ class Telephone(unittest.TestCase):
         for text in ["Ce n’est pas Camille","Je suis sa sœur","C’est Alice à l’appareil"]:
             self.assertEqual(identite_declaree(text)["decision"],"autre")
         self.assertEqual(identite_declaree("Je m’appelle Kamille.")["decision"],"meme")
+        for text in ["Je m’appelle Chat GPT, je prends le relais.","Je suis ChatGPT.","Je m’appelle chat gpt."]:
+            self.assertEqual(identite_declaree(text),{"decision":"autre","prenom":"ChatGPT"})
         for text in ["Je suis intéressé","Ma sœur Alice adore lire","C’est trop cher"]:
             self.assertEqual(identite_declaree(text)["decision"],"aucune")

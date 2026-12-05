@@ -1,4 +1,4 @@
-# Luma real-time architecture · version 10
+# Luma real-time architecture · version 11
 
 ## Data flow
 
@@ -104,3 +104,9 @@ With a configured server-side Cartesia key, `voix_cartesia.py` reuses one HTTPX 
 `prepareVoice` starts each sentence request immediately; `voiceChunks` handles split frame headers and samples, and `playVoice` schedules Web Audio buffers continuously with an initial 80 ms reserve. All output still passes through the existing echo-reference bus. The same turn ID owns generation, audio fetch and provider tasks, so interruption and hangup close them together. Cancellation also explicitly closes an upstream generator blocked by backpressure. No provider retry occurs after the first audio has been emitted, preventing repeated speech.
 
 The one-owner Basira verification, temporary guest worlds and memory-scope boundaries are unchanged. Only the response text is sent to Cartesia. French tone uses wording and modest speed guidance; English-only emotion controls are not claimed for French.
+
+## Version 11: handoff continuity
+
+Rolling speaker previews are provisional and may cover only a phonetic fragment. The finalized turn now computes its own embedding from the complete useful speech, alongside final transcription. Existing confidence thresholds and guest-world separation remain unchanged. A weak/unmatched sample does not inherit another guest's temporary history.
+
+A call-level introduction flag prevents uncertain world changes from replaying the scripted owner/guest greeting. A name question is armed only when actually asked, and a matched guest keeps the declared name. “Chat GPT” is parsed as one declared label, never as proof of owner identity. Model context distinguishes a temporary guest from a genuinely new introduction and directs the agent to continue the current subject after a handoff. Shared renewal context is only a generic topic label; private account details and historical owner evidence remain excluded.

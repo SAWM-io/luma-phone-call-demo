@@ -90,6 +90,7 @@ class Call:
     read_started: float = 0.0
     asked_name: bool = False
     asked_owner: bool = False
+    guest_introduced: bool = False
     confirmation_due: bool = False
     last_tone: Ton = "chaleureux"
     waiting_line: str | None = None
@@ -407,7 +408,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     @app.get("/api/ligne")
     async def line():
-        return {"service":"sawm-appel-vocal-local","version":10}
+        return {"service":"sawm-appel-vocal-local","version":11}
 
     @app.get("/api/status")
     async def status():
@@ -646,7 +647,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         c.verified_turn = False
         c.recognition='temporary_speaker'
         if previous==world.key:
-            c.name=world.name;c.asked_name=not bool(c.name)
+            c.name=world.name
+            if name:c.asked_name=False
             return ''
         c.epoch+=1
         for task,_,_ in c.voice_prefetch.values(): task.cancel()
@@ -657,7 +659,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         supervision.event('speaker.changed',call_id=c.id,state='different',declared_name=name)
         c.voice_check = None
         c.identity, c.name, c.profile = "guest", world.name, ""
-        c.asked_name = not bool(name)
+        c.asked_name = False
         c.frozen = False
         c.sample.clear()
         c.voiced_frames = 0
@@ -669,10 +671,14 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         c.recall_context = None
         c.turns_since_recall = 0
         c.last_tone = "chaleureux"
-        if world.history:return ''
+        # A weak/short voice observation can open an unassigned temporary world.
+        # This must never restart the phone introduction or repeatedly demand a name.
+        if world.history or c.guest_introduced:return ''
+        c.guest_introduced=True
         if world.name:
             name=world.name
-            return f"Ah, je pensais avoir {c.contact} au téléphone. Bonjour {name} ! Moi, c’est Luma. Vous avez une minute ?"
+            return f"Ah, je pensais avoir {c.contact} au téléphone. Bonjour {name} ! Je vous écoute pour la suite."
+        c.asked_name=True
         return f"Ah, je croyais parler à {c.contact} ! C’est Luma. À qui ai-je le plaisir de parler ?"
 
     def note(c, turn_id, heard, said):
@@ -714,10 +720,12 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         stamp=time.perf_counter()
         c.verified_turn=False
         clip,voiced=useful_speech(data)
-        observation=c.observations.pop(req.turn_id,None)
-        if observation is None:
-            observation=asyncio.create_task(observe_voice(c,clip))
-            background_reads.add(observation);observation.add_done_callback(finished_read)
+        # Streaming previews use sliding excerpts (at most two seconds). They are
+        # provisional: route the final turn from its complete useful speech,
+        # in parallel with final transcription, instead of an earlier phonetic fragment.
+        c.observations.pop(req.turn_id,None)
+        observation=asyncio.create_task(observe_voice(c,clip))
+        background_reads.add(observation);observation.add_done_callback(finished_read)
         streamed=c.transcripts.pop(req.turn_id,None)
         if isinstance(streamed,asyncio.Future):
             try: heard=(await asyncio.wait_for(asyncio.shield(streamed),.8)).strip()
@@ -743,6 +751,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             speaker=SPEAKER.set({'speaker_id':c.worlds.active or 'uncertain',
                 'verified_name':c.contact if c.identity=='owner' and c.verified_turn else None,
                 'declared_name':c.name if c.identity=='guest' else None,'recognition':c.recognition,
+                'presentation_deja_faite':c.guest_introduced if c.identity=='guest' else False,
+                'nom_deja_demande':c.asked_name if c.identity=='guest' else False,
                 'memory_scope':'person/private' if c.identity=='owner' and c.verified_turn else 'call/speaker/temporary',
                 'contexte_partage_appel':list(c.worlds.topics)})
             try:return await model.expression(history,text,memories,reprise,**opts)

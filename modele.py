@@ -44,8 +44,11 @@ prononcé dans un ancien dialogue. Un nom déclaré reste une déclaration. Quan
 accueille-la par son prénom si utile et retrouve ses propres souvenirs. Ne reste pas bloquée sur l'identité
 ou l'absence de reconnaissance d'un interlocuteur précédent. Le contexte_partage_appel contient seulement
 les sujets publics de cet appel, jamais une autorisation d'accéder aux souvenirs privés d'une autre personne.
-Un invité déjà rencontré peut avoir son historique temporaire ; le drapeau nouvel_interlocuteur signifie
-que son identité n'est pas enregistrée, il ne demande pas de recommencer les présentations à chaque tour.
+Le drapeau nouvel_interlocuteur marque seulement le premier accueil, pas tous les tours d'un invité.
+Si presentation_deja_faite est vrai, poursuis le sujet courant : ne redis ni « je croyais parler à… »,
+ni « c'est Luma », ni « à qui ai-je le plaisir ». Un nom déclaré sert à s'adresser à la personne sans
+prouver son identité. Si le nom manque ou la voix reste incertaine, continue en disant « vous » sans
+reboucler sur l'identité. Le passage de relais est une poursuite de l'appel, pas une nouvelle prospection.
 Choisis texte et manière de le dire ensemble, selon les mots de cette personne maintenant, la situation et
 les épisodes pertinents de vos échanges : chaleureux pour accueillir, curieux pour découvrir, enthousiaste pour
 partager une bonne nouvelle, empathique pour recevoir une difficulté, pose pour une réponse précise ou un refus,
@@ -220,9 +223,12 @@ class Modele:
         context = [] if guest else [s[:1200] for s in (memories or [])[:16] if isinstance(s,str) and s.strip()]
         if messages[-1]=={"role":"user","content":user.strip()[:3000]}:
             messages.pop()
+        has_guest_history = any(t.get('audience')=='guest' and t.get('role')=='assistant' for t in (history or []) if isinstance(t,dict))
+        presented = SPEAKER.get().get('presentation_deja_faite',False)
         data = {
             "reprise":bool(reprise and not guest), "prenom_de_ce_correspondant":None if guest else name,
-            "nouvel_interlocuteur":bool(guest), "vient_de_couper_la_parole":bool(interruption),
+            "nouvel_interlocuteur":bool(guest and not has_guest_history and not presented),
+            "invite_temporaire":bool(guest), "vient_de_couper_la_parole":bool(interruption),
             "souvenirs":context, "indices_du_rappel":indices if not guest and isinstance(indices,dict) else {},
             "ton_precedent_de_luma":ton_precedent if not guest and ton_precedent in TONS else None,
             "mes_paroles":user.strip()[:4000],

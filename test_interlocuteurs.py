@@ -1,5 +1,6 @@
 """Owner → declared guest → owner → same guest, with distinct synthetic voice vectors."""
 import asyncio,base64,json,tempfile,unittest
+from unittest.mock import patch
 from pathlib import Path
 from fastapi.testclient import TestClient
 from serveur import create_app,Journal
@@ -39,7 +40,7 @@ class Handoff(unittest.TestCase):
   self.known();guest=self.turn('Non, je suis ChatGPT.',2000)
   self.assertEqual(guest['identity'],'guest');key=guest['speaker_id']
   self.turn('Une lampe pour la terrasse et le froid.',2000)
-  self.assertFalse(self.model.sent[-1][2]);self.assertEqual(self.model.speakers[-1]['declared_name'],'Chatgpt')
+  self.assertFalse(self.model.sent[-1][2]);self.assertEqual(self.model.speakers[-1]['declared_name'],'ChatGPT')
   owner=self.turn('Tu reconnais ma voix, qui suis-je ?',1000)
   self.assertEqual(owner['identity'],'owner');self.assertEqual(self.model.speakers[-1]['verified_name'],'Camille')
   self.assertEqual(self.model.speakers[-1]['memory_scope'],'person/private')
@@ -74,3 +75,64 @@ class Handoff(unittest.TestCase):
   self.assertEqual(self.turn('Quel est le budget ?',1000)['identity'],'guest')
   self.assertFalse(self.model.sent[-1][2])
   self.assertEqual(self.turn('Je suis Camille.',1000)['identity'],'owner')
+
+ def test_named_handoff_continues_instead_of_repeating_the_introduction(self):
+  self.known();self.turn('Je veux présenter quelqu’un pour la date de renouvellement.',1000)
+  first=self.turn('Je m’appelle Tad GPT, je prends le relais.',2000)
+  self.assertIn('Bonjour',first['say']);key=first['speaker_id']
+  for words in ['On parlait de la date de renouvellement.',
+                'Je suis Chat GPT, je remplace Camille pour continuer l’échange.',
+                'Bonjour, oui je vous écoute.', 'Je prends le relais pour la conversation.']:
+   n=len(self.model.sent);r=self.turn(words,2000)
+   self.assertEqual(r['speaker_id'],key)
+   self.assertEqual(len(self.model.sent),n+1,'follow-up bypassed the model with a canned introduction')
+   self.assertNotIn('je croyais',r['say']);self.assertNotIn('je pensais',r['say'])
+   self.assertTrue(self.model.speakers[-1]['presentation_deja_faite'])
+   self.assertFalse(self.model.sent[-1][2])
+  self.assertEqual(self.model.speakers[-1]['declared_name'],'ChatGPT')
+  self.assertIn('renouvellement',str(self.model.sent[-1][0]))
+  self.assertNotIn('contrainte privée',str(self.model.sent[-1][0]))
+
+ def test_uncertain_guest_fragment_does_not_restart_the_name_question(self):
+  self.known();self.turn('Je suis Chat GPT.',2000)
+  # A separate/unmatched voice must not inherit ChatGPT's private temporary history,
+  # but the call must not fall into the canned identity-question loop either.
+  self.turn('Une préférence confidentielle de cet invité.',2000)
+  n=len(self.model.sent);other=self.turn('Bonjour, oui je vous écoute.',3000)
+  self.assertEqual(len(self.model.sent),n+1)
+  self.assertNotIn('À qui',other['say'])
+  self.assertNotIn('confidentielle',str(self.model.sent[-1][0]))
+  self.assertFalse(self.model.sent[-1][2])
+
+ def test_streaming_preview_is_not_the_final_speaker_identity(self):
+  import struct
+  self.known();first=self.turn('Je suis Chat GPT.',2000)
+  # Short rolling previews intentionally resemble another guest; the complete
+  # utterance has the original speaker vector. Thresholds remain unchanged.
+  observed=[]
+  async def embedding(pcm):
+   observed.append(len(pcm))
+   i=2 if len(pcm)<90000 else 1
+   return tuple(float(k==i) for k in range(256))
+  model=self.model
+  class LiveSTT:
+   def __init__(self,callback):pass
+   async def start(self):pass
+   async def feed(self,data):await asyncio.sleep(.01)
+   async def finish(self):return model.words
+   async def close(self):pass
+  self.i+=1;tid=str(self.i);model.words='On parlait de la date de renouvellement.'
+  pcm=struct.pack('<h',2000)*(3600*16)
+  with patch.object(Voices,'embed',side_effect=embedding),patch('serveur.TranscriptionFlux',LiveSTT):
+   with self.client.websocket_connect('ws://127.0.0.1:8791/api/audio',headers={'Origin':'http://127.0.0.1:8791'}) as ws:
+    ws.send_json({'call_id':self.cid,'turn_id':tid})
+    for pos in range(0,len(pcm),16000):ws.send_bytes(pcm[pos:pos+16000])
+    ws.send_json({'type':'end'})
+    # Completion closes the WS, making the final transcript available to HTTP.
+    try:ws.receive_json()
+    except Exception:pass
+   r=self.post('dialogue',call_id=self.cid,turn_id=tid,audio=base64.b64encode(pcm).decode()).json()
+  self.assertEqual(r['speaker_id'],first['speaker_id'])
+  self.assertTrue(any(n<90000 for n in observed));self.assertGreaterEqual(observed[-1],90000)
+  self.assertEqual(self.model.speakers[-1]['declared_name'],'ChatGPT')
+  self.assertNotIn('je croyais',r['say'])
