@@ -20,7 +20,7 @@ class MemoireTest(unittest.IsolatedAsyncioTestCase):
         self.conf = self.base / "config.json"
         self.conf.write_text(json.dumps({"space_id": "espace-test", "read_key": "lecture-privee", "write_key": "ecriture-privee"}))
         self.conf.chmod(0o600)
-        env = patch.dict(os.environ, {"SAWM_VOICE_BACKEND":"remote", "SAWM_BASIRA_CONFIG": str(self.conf), "SAWM_BASIRA_READ_KEY":"",
+        env = patch.dict(os.environ, {"LUMA_RECALL_MODE":"classic","SAWM_VOICE_BACKEND":"remote", "SAWM_BASIRA_CONFIG": str(self.conf), "SAWM_BASIRA_READ_KEY":"",
                                     "SAWM_BASIRA_WRITE_KEY":"", "SAWM_BASIRA_SPACE_ID":"", "SAWM_BASIRA_API_KEY":""})
         env.start()
         self.addCleanup(env.stop)
@@ -84,12 +84,12 @@ class MemoireTest(unittest.IsolatedAsyncioTestCase):
             if self.on_job:
                 self.on_job()
             result = {"job_id":self.job,"status":"completed","entity_id":self.job_entity,**self.job_fields}
-        elif uri == "recall":
+        elif uri in ("recall","recall:tsst"):
             self.assertEqual(request.method, "POST")
-            self.assertTrue(request.url.path.endswith("/spaces/espace-test/recall"))
+            self.assertIn(request.url.path.rsplit("/",1)[-1], ("recall","recall:tsst"))
             result = {"schema": "basira-evidence/v1", "memory_space_id": "espace-test",
                       "entity_id": body["entity_id"],
-                      "evidence": [{"excerpt": "Mémoire dédiée."}, {"excerpt": ""}],
+                      "evidence": [{"excerpt": "Mémoire dédiée.","evidence_id":"ev_"+"a"*32,"integrity_verified":True}, {"excerpt": ""}],
                       **self.recall_fields}
         else:
             raise AssertionError(f"requête inattendue {uri}")
@@ -145,7 +145,7 @@ class MemoireTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(row["audio"]["sample_rate_hz"], 16000)
             self.assertEqual(row["channel"], "wideband")
 
-    async def test_turn_replay_and_read_wait_for_written_turn(self):
+    async def test_turn_replay_and_read_does_not_wait_for_pending_writes(self):
         await self.memory.enroll(self.audio)
         self.assertEqual(await self.memory.remember("bonjour", "salut", "tour-01"), self.job)
         self.assertEqual(await m.Memoire(self.base/"state").remember("bonjour", "salut", "tour-01"), self.job)
@@ -153,9 +153,10 @@ class MemoireTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[0],sent[1])
         self.assertEqual([event["role"] for event in sent[0][0]["events"]],["user","assistant"])
         self.assertEqual(await self.memory.recall("rappel"),["Mémoire dédiée."])
-        self.assertEqual([row[0] for row in self.calls[-2:]], [self.job,"recall"])
+        self.assertEqual(self.calls[-1][0], "recall")
+        self.assertNotIn(self.job, [row[0] for row in self.calls])
         self.assertNotIn("bonjour",self.memory.file.read_text())
-        self.assertFalse(self.memory._read()["pending"])
+        self.assertTrue(self.memory._read()["pending"])
         profile = (await self.memory.readiness())["profile"]
         self.calls.clear()
         self.assertTrue(await m.Memoire(self.base/"state").confirm_job(self.job, profile=profile))
@@ -243,6 +244,26 @@ class MemoireTest(unittest.IsolatedAsyncioTestCase):
                         "liens": [{"type": "meme_cle_assertion", "extraits": [1, 2]}]},
         })
 
+    async def test_native_tsst_schema_and_historical_cutoff(self):
+        await self.memory.enroll(self.audio)
+        self.recall_fields={'schema':'basira-tsst-evidence/v1'}
+        with patch.dict(os.environ,{'LUMA_RECALL_MODE':'tsst'}):
+            got=await self.memory.recall_context('nos préférences')
+        self.assertEqual(self.calls[-1][0],'recall:tsst')
+        self.assertTrue(got['sources'])
+        self.recall_fields={}
+        got=await self.memory.recall_context('Que savait-on au 2026-12-04 ?')
+        self.assertIsInstance(self.calls[-1][1]['as_of_knowledge_time_ms'],int)
+        self.assertIn('historique',got['indices'])
+
+    async def test_recall_does_not_wait_for_mutation_file_lock(self):
+        import fcntl
+        await self.memory.enroll(self.audio)
+        with (self.memory.root/'operation.lock').open('r+') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            result=await asyncio.wait_for(self.memory.recall_context('nos préférences'),.4)
+        self.assertTrue(result['sources'])
+
     async def test_context_missing_untrusted_and_empty_metadata(self):
         await self.memory.enroll(self.audio)
         source = {"reference": "src_" + "c" * 24, "section": "même section"}
@@ -256,7 +277,7 @@ class MemoireTest(unittest.IsolatedAsyncioTestCase):
                  "score": 1, "claim_key": "copie", "revision": 1}
         self.recall_fields = {"evidence": [None, {}, first, second, third]}
         self.assertEqual(await self.memory.recall_context("extraits"),
-                         {"extraits": ["A", "B", "C"], "indices": {},
+                         {"extraits": ["A"], "indices": {},
                           "sources": [{"id": first["evidence_id"], "texte": "A"}]})
         self.recall_fields = {"evidence": [first, {**first,"excerpt":"contradiction"}]}
         with self.assertRaisesRegex(m.ErreurMemoire,"contradictoires"):

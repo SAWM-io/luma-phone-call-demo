@@ -1,32 +1,27 @@
-# Luma · Voice memory across phone calls
+# Luma · Real-time voice memory
 
-Luma is a French-speaking AI sales agent built by SAWM. This macOS browser demo tests what happens when a call drops. On the callback, Basira compares the caller’s voice with the enrolled voiceprint. Once the caller is recognised, Luma can pick up an open question or continue a sales follow-up using Basira Liquid Memory.
+A SAWM voice-agent demo powered by Basira. Talk naturally, interrupt Luma, drop the local call and answer the callback. Basira verifies the speaker before Luma uses that person's memories. The agent can discuss an unexpected subject, search public information and consult authorized documents without returning every conversation to a sales script.
 
-## Try two calls
+**Try it:** [Mac setup](SETUP.md), then open `http://127.0.0.1:8791`. Choose **Faire sonner**, **Décrocher**, and allow microphone access. Existing voice profiles are preserved. A new profile requires consent. The interface and spoken dialogue are French; repository documentation is English.
 
-1. Follow the [Mac setup guide](SETUP.md). Choose **Faire sonner** (ring), agree to voice enrolment, then **Décrocher** (answer). Allow microphone access.
-2. Ask in French about something specific. For example, *« Je dessine le soir. Combien de temps tient la batterie ? »* The demonstration product is a fictional €49 desk lamp. On the first call the app collects about three seconds of usable speech, over one or more turns, and shows when enrolment succeeds.
-3. Choose **Couper la ligne** (drop the call), answer the callback and speak again. When the interface confirms the voice match for this call, ask *« On en était où ? »* (“Where were we?”). Listen for the drawing use case or the battery question.
-4. With their permission, have a second person answer a callback. Luma can speak with that person while keeping the first caller’s conversation private. Choose **Terminer l’appel** to end the session.
+## What runs continuously
 
-The default contact on a new line is Camille. Set `SAWM_APPEL_CONTACT` before the first launch to choose a different name. An existing line retains its contact. Set `SAWM_APPEL_ETAT` to a new directory to start a separate test profile.
+The microphone remains active while Luma speaks. An AudioWorklet applies adaptive speech detection and an echo-reference filter. PCM is sent over a local WebSocket to Apple SpeechAnalyzer, which emits partial transcripts. DeepSeek Flash streams its JSON response; only the spoken-text field reaches synthesis. Kokoro generates sentences ahead of playback, and the browser schedules them on the same AudioContext timeline. Interruption stops queued audio and cancels the obsolete generation and synthesis tasks.
 
-## How recognition and recall work
+Audio capture and text generation are streamed. Kokoro currently returns a WAV for each generated sentence; this is **not token-by-token waveform generation**. Playback can be continuous when the next buffer arrives in time. Network or synthesis stalls can still cause a gap. There is no zero-latency guarantee.
 
-The simulated line selects the expected contact. Basira verifies a new speech sample against that contact’s voiceprint. Saying the expected name alone never grants access to the contact’s memories. A short greeting can require a few more words.
+## Recognition, memory and expression
 
-After recognition, DeepSeek Flash uses the conversation and relevant excerpts retrieved from Basira to respond. The agent can revisit an objection, check whether a preference still holds and respond to a change of mind. Luma yields when the caller starts talking and can briefly acknowledge a pause while a slower answer is being prepared.
+- A phone number and a declared name never authorize access to private memories. Basira verifies a fresh speech sample; short or uncertain turns receive temporary context.
+- Speaker checks continue during an established call. A different speaker clears private context, cached recalls and the previous conversational interpretation. A declared identity conflict stays separate until reverified.
+- L1 retains live context; L2 retrieves relevant evidence automatically; L3 can use native Flashback for an explicit historical date. Evidence must pass scope, identifier and integrity checks.
+- The durable outbox distinguishes queued, accepted, confirmed and failed writes. Recent local turns remain available while Cloud ingestion runs.
+- Luma selects a warm, curious, enthusiastic, empathetic, composed or thoughtful delivery. Its revisable opinions are linked to evidence and projected only after the associated Basira write is confirmed. These are generated expressions and interpretations, not a claim of subjective feelings.
 
-## Speech, memory and deletion
+## Research and supervision
 
-Apple Speech transcribes French locally and Kokoro synthesises Luma’s voice on the Mac. With the caller’s consent, Basira receives speech samples required for enrolment and verification and stores written interactions for the profile. DeepSeek receives the text and context needed for the response. Credentials are supplied on the machine running the demo.
+Read-only specialists handle public research, authorized local documents and the demonstration catalogue. They run in parallel when needed. The default public provider is Wikipedia search, explicitly an encyclopedia search. `BRAVE_SEARCH_API_KEY` enables broader web search. No private memory or voice ID is automatically added to public queries. The fictional lamp costs €49 including tax, has three brightness levels and eight-hour autonomy. Other specifications, payments and orders are unavailable.
 
-**Supprimer mon empreinte de Basira** removes the voiceprint, clears the local conversation and unlinks the voice from its memories. Written history already stored in Basira has a separate retention lifecycle.
+The live console displays actual partial transcripts, speaker events and similarity when returned, agent activity, evidence supplied to the model, errors, cancellations, write receipts and measured latency distributions. Provider token usage is counted when returned; no monetary estimate is invented without a configured tariff.
 
-## Test evidence
-
-In a synthetic callback, Luma retrieved the caller’s preference for violet watercolours and used it to suggest how to judge the lamp’s colour rendering. The colour was in the retrieved evidence and absent from the callback question and the dialogue history supplied to the model. The recorded run includes separate timings for voice comparison, recall and synthesis. [Version 5 callback record](essais/reprise-apres-coupure-v5.json)
-
-A separate test matched the same synthetic voice speaking two different phrases. After the voiceprint was deleted, the identification returned *unknown*. [Voice enrolment and deletion record](essais/verification-vocale.json)
-
-The repository includes the Basira Python SDK used for the demo, the affect-state module shared with SAWM’s agent experiments, the browser interface and the test suite. The spoken experience, interface labels and original test records are in French.
+See [architecture and boundaries](ARCHITECTURE.md), [configuration and deployment](SETUP.md), and [validation and measured limitations](VALIDATION.md). This is a local browser call simulator, with no configured carrier/PSTN connection.

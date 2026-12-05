@@ -15,7 +15,7 @@
     <div class="mast-inner">
       <a class="marque" href="#accueil" aria-label="SAWM, accueil de la démonstration">SAWM</a>
       <nav aria-label="Dans cette démonstration">
-        <a href="#appel">Appel</a><a href="#conversation">Conversation</a>
+        <a href="#appel">Appel</a><a href="#conversation">Conversation</a><a href="#supervision">Supervision</a>
       </nav>
       <div class="system" id="system" role="status">
         <span class="status-dot" aria-hidden="true"></span><span id="system-label">Vérification</span>
@@ -28,7 +28,7 @@
         <div class="hero-copy">
           <p class="eyebrow">Basira · Démonstration vocale</p>
           <h1 id="title">La ligne Luma.</h1>
-          <p class="intro">Parlez de la lampe Luma avec son assistante IA. Coupez la ligne, puis décrochez pour reprendre la conversation là où vous l’avez laissée.</p>
+          <p class="intro">Discutez avec Luma, posez une question ou explorez une idée. Coupez la ligne, puis décrochez pour reprendre la conversation là où vous l’avez laissée.</p>
         </div>
       </div>
     </header>
@@ -73,12 +73,13 @@
             <h2 id="journal-title">Conversation</h2><span class="mono" id="count"></span>
           </div>
           <p id="empty"><span class="message-icon" aria-hidden="true"></span>Les paroles échangées apparaîtront ici.</p>
+          <p id="partial" class="partial" aria-live="off"></p>
           <ol id="transcript" aria-label="Transcription de cet appel" aria-live="polite" aria-relevant="additions"></ol>
         </section>
         <details class="settings">
           <summary>Services et empreinte vocale</summary>
           <dl>
-            <div><dt>Ligne locale appelée</dt><dd>Poste 01</dd></div>
+            <div><dt>Ligne locale appelée</dt><dd>Poste 01 · Contact de démonstration</dd></div>
             <div><dt>Modèle conversationnel</dt><dd id="model">Vérification…</dd></div>
             <div><dt>Mémoire Basira</dt><dd id="memory">Vérification…</dd></div>
             <div><dt>Dernier rappel mémoire</dt><dd id="last-recall">Aucun</dd></div>
@@ -91,6 +92,19 @@
         </details>
       </div>
     </div>
+    <section class="frame supervision panel" id="supervision" aria-labelledby="supervision-title">
+      <div class="panel-head"><h2 id="supervision-title">Dans les coulisses de l’appel</h2><span id="supervisor-state" class="mono">Ligne au repos</span></div>
+      <p class="supervisor-intro">Mesures observées sur ce Mac · P50 / P95 / P99. Le premier son correspond à la réponse, hors hésitations.</p>
+      <dl class="telemetry">
+        <div><dt>Fin de parole → première réponse audible</dt><dd id="metric-first">Aucune mesure</dd></div>
+        <div><dt>Interruption détectée → arrêt audio*</dt><dd id="metric-stop">Aucune mesure</dd></div>
+        <div><dt>Lecture Basira</dt><dd id="metric-recall">Aucune mesure</dd></div>
+        <div><dt>Tokens réellement retournés</dt><dd id="metric-tokens">0</dd></div>
+        <div><dt>Écritures durables</dt><dd id="metric-writes">Aucune</dd></div>
+      </dl>
+      <p class="supervisor-intro">* Inclut la confirmation de parole du VAD navigateur. La reconnaissance vocale reste probabiliste ; le numéro et le nom déclaré ne prouvent pas l’identité.</p>
+      <ol id="events" class="events" aria-label="Événements réels du moteur vocal"></ol>
+    </section>
   </main>
 </body>
 </html>

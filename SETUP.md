@@ -8,6 +8,7 @@ The tested configuration is Apple Silicon with macOS 26, Apple’s macOS 26 buil
 python3.14 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 xcrun swiftc -O -parse-as-library transcrire.swift -o transcrire
+xcrun swiftc -O -parse-as-library transcrire_flux.swift -o transcrire_flux
 ./transcrire --probe
 ```
 
@@ -65,7 +66,7 @@ The launcher opens the phone at http://127.0.0.1:8791. If this version is alread
 These Python tests use simulated services and synthetic speech. The transcription test requires a French system voice and ffmpeg on the PATH.
 
 ```sh
-.venv/bin/python -m unittest test_memoire test_modele test_serveur test_experience_luma test_voix_luma
+.venv/bin/python -m unittest test_memoire test_modele test_serveur test_experience_luma test_voix_luma test_temps_reel
 ```
 
 The optional test_voix_locale suite covers legacy WeSpeaker profiles. Set SAWM_PROJECT_ROOT to the existing project containing output/prototype-voix-20261126/env/bin/python and output/prototype-voix-20261126/modeles/wespeaker_en_voxceleb_resnet34_LM.cmn.onnx, then run `.venv/bin/python -m unittest test_voix_locale`. It uses the Thomas and Amélie system voices.
@@ -77,6 +78,30 @@ outils_ui=$(mktemp -d)
 npm install --prefix "$outils_ui" playwright
 export PLAYWRIGHT_MODULE="$outils_ui/node_modules/playwright"
 export PYTHON="$PWD/.venv/bin/python"
-node tests_ui/incidents.cjs
 node tests_ui/parcours.cjs
 ```
+
+## Optional services and deadlines
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `SAWM_APPEL_CONTACT` | `Camille` on a new line | Expected demonstration contact; an existing line retains its name |
+| `BRAVE_SEARCH_API_KEY` | unset | Broad public web search; otherwise actual Wikipedia search |
+| `LUMA_DOCUMENTS_DIR` | unset | Explicitly authorized local `.txt` / `.md` directory; symlinks are skipped |
+| `LUMA_RECALL_MODE` | `tsst` | Native TSST; `classic` selects classic recall |
+| `LUMA_RECALL_DEADLINE` | `1.5` seconds | Foreground wait; a late result can be used if still relevant |
+| `LUMA_LATE_RECALL_DEADLINE` | `8` seconds | Maximum age for a late recall |
+| `LUMA_VOICE_DEADLINE` | `2.5` seconds | Established-call speaker check deadline |
+| `LUMA_TOKEN_DEADLINE` | `6` seconds | Provider connection/stream read timeout |
+| `LUMA_GENERATION_DEADLINE` | `18` seconds | Entire generation, including the optional opinion annex |
+| `LUMA_TIMEZONE` | `Europe/Paris` | Explicit historical-date cutoff |
+
+These are time budgets, not latency promises. The first sentence can play before the final opinion annex is complete. A reply is never called durably saved merely because generation finished.
+
+## Upgrade and rollback
+
+Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The launcher recognizes versions 1–6, verifies that the listening process belongs to this exact app and owner, and replaces it with version 7. It preserves the owner profile and private journal. It does not touch the production Basira service. Do not start a second copy against the same profile to perform benchmarks.
+
+Before upgrading an existing deployment, back up the private state with SQLite's backup API and copy the voice profile JSON into a private directory. Keep credentials and backups outside Git. To roll back, stop the local launcher-owned process and run the previous code with its compatible state backup. Do not delete the live Basira voiceprint as a rollback step.
+
+The new WebSocket route requires the pinned `websockets` dependency. The file-ASR fallback works if the streaming helper is missing, but that is degraded operation, not a successful streaming deployment.

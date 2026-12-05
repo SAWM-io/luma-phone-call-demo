@@ -1,0 +1,64 @@
+# Validation · 5 December 2026
+
+## Scope and reproducibility
+
+This update was tested on the existing Apple Silicon Mac with macOS French speech models, Python 3.14, Chrome, local Kokoro, the official Basira test API and DeepSeek Flash. Real-provider experiments used an isolated synthetic-voice profile, never the owner's voiceprint. The owner's private state was backed up before local deployment and was not replaced.
+
+Automated simulations, synthetic speech through real providers, a browser with a simulated microphone, and a real human/carrier telephone call are different test categories. **No human/PSTN validation is claimed.** No carrier account or number is configured in this repository.
+
+## Automated and browser results
+
+- 70 Python tests passed, including the original regressions and new orchestration/privacy/streaming scenarios.
+- Seven browser answer/microphone recovery checks passed.
+- The full browser regression suite passed: echo rejection, preserved first phoneme, barge-in, queued-audio cancellation, French sentence boundaries, short/tonal noise, one-shot wait cues, callback, enrolment and forgetting. No JavaScript errors were observed.
+- The browser regression scheduled adjacent speech buffers with **0 ms gap**. This verifies scheduling under the tested delivery conditions; it does not promise that a slow provider can never exhaust the buffer.
+- Actual Apple streaming STT produced 19 partial/final updates on a synthetic French utterance. The first update arrived after 501 ms in the accelerated-input engine test. The independent file-STT regression had one word error out of eleven synthetic words.
+- A real DeepSeek stream delivered its first complete spoken sentence after 949 ms in one isolated test. Actual public encyclopedia search returned three sources.
+- A synthetic microphone played in real time through Chrome and the real service stack. The first answer was scheduled after **4,880 ms** from detected speech end. Barge-in stopped playback after **138.4 ms** from speech onset. Physical output was muted; the physical microphone was not used.
+
+The console reports measured P50/P95/P99 and sample counts. With one observation, all three percentiles equal that observation; these are not production percentile estimates.
+
+## Before / after, real services
+
+Three paired runs used the same synthetic phrase and isolated Basira entity. The old path transcribed the completed recording, waited for memory, generated the entire reply, then synthesized the first sentence. The new path transcribed during incoming audio and streamed generated sentences to synthesis. Both runners shared the same Mac; this is a small diagnostic comparison, not a controlled production benchmark.
+
+| Paired run | v6 first audio ready | v7 first audio ready | Speaker outcome |
+| --- | ---: | ---: | --- |
+| 1 | Failed with HTTP 503 during identification | 7,021 ms | v7 used temporary context after the check was unavailable |
+| 2 | 8,717 ms | 4,584 ms | Both verified the synthetic owner |
+| 3 | 5,319 ms | 4,342 ms | Both verified the synthetic owner |
+
+For the **two comparable successful verified pairs**, the mean changed from **7,018 to 4,463 ms** (about 36% lower). The failed pair is retained in the record and excluded from that calculation. The clock stops when the first audio buffer is ready; this comparison excludes VAD, browser scheduling and PSTN. Do not equate it with the separate 4,880 ms browser observation.
+
+Another three-turn synthetic run measured 6,642 ms for initial enrolment, then 3,768 and 3,770 ms for first audio readiness. Recall took 918 and 990 ms in those two turns. These were earlier intermediate measurements, not a guarantee for every request. Later read-lock and speaker-prefetch changes need a larger real-world sample before claiming a new latency distribution.
+
+## Basira integration checks
+
+The official SDK download matched the pinned SHA-256. Real TSST retrieval returned `basira-tsst-evidence/v1` with the expected space and entity; its evidence was validated. A real historical knowledge-time query returned an explicitly historical result, without substituting current evidence. A different synthetic voice was rejected and routed to guest context. Outbox completion is checked through real job receipts.
+
+No native ODVL ranking or SAWM Cloud response call is claimed by this implementation. Luma's opinions use the existing evidence/revision contract and confirmed Basira-backed writes.
+
+## Acceptance matrix
+
+| Mission | Evidence | Remaining validation |
+| --- | --- | --- |
+| A · known person / automatic recall | Automated scenario, synthetic real-provider enrolment/recall, partial-text prefetch | Human repetition and a larger sample |
+| B · change during the call | Automated fresh-verification and privacy tests | Real two-human handoff |
+| C · same number, new person | Automated isolation; real different synthetic voice refused on callback | Real callers on a shared device |
+| D · unexpected external question | Read-only specialist tests and a real Wikipedia query | Broader Brave search requires its key |
+| E · concurrent research | Independent document/web branches checked for overlapping execution | Production documents and business API |
+| F · interruption | Real Chrome synthetic-input stop at 138.4 ms; full echo/barge-in regression | Physical room/speakerphone conditions |
+| G · correction | Current-turn correction and evidence revision tests | Domain-specific conflict resolution |
+| H · hangup / resume | Existing callback tests plus real synthetic profile reuse | Real human callback |
+| I · Basira unavailable | Recall-deadline and temporary-context tests | Extended outage/chaos campaign |
+| J · no cross-person disclosure | Scope/integrity gates, guest isolation, short-audio gate, invalidation tests | Adversarial multi-person evaluation |
+| K · long/noisy/accented speech | Echo, hesitation, short/tonal-noise regressions; French synthetic STT | Long human conversations, accents and overlapping speakers |
+| L · latency comparison | Small paired real-provider comparison above | Representative P95/P99 benchmark |
+
+## Remaining limits
+
+The <1 second simple-turn and <2 seconds memory-turn targets are **not achieved by the measured full stack**. The <250 ms interruption target was met in the synthetic Chrome test. An eight-second bound cannot be guaranteed across external provider stalls or first enrolment. Streaming reduces waiting and can join buffers without a scheduled gap, but speech synthesis still operates on sentence chunks.
+
+This release supports one consented persistent owner profile per local line. Guests remain temporary; it is not a full directory of enrolled speakers. Voice verification is probabilistic, has no liveness protection and is not authentication. Three seconds of useful speech may be needed. Overlapping speakers, replay attacks and very short speaker handoffs require further work. Broader web search needs Brave credentials; Wikipedia alone does not establish current weather, prices or breaking news. The business integration is a read-only fictional catalogue, not an order/payment API.
+
+Run the Python and Chrome commands in [SETUP.md](SETUP.md). Test evidence generated during development stays outside the repository unless it contains only explicitly labeled synthetic data and aggregate measurements.

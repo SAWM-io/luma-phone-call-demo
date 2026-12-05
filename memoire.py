@@ -13,8 +13,12 @@ import re
 import sys
 import tempfile
 import uuid
+import httpx
+from datetime import datetime, time as datetime_time, timedelta
+from zoneinfo import ZoneInfo
 
 SDK_SHA = "2a49eb7c2af6a4e47ff29ba22a7f1bc48364f389209f1b983a02cce5bef30162"
+KIT = Path("output/basira-rapide-20261204/deploiement-mini-gh-r1/site/basira_client.py")
 ENTITY = re.compile(r"ent_[0-9a-f]{32}")
 JOB = re.compile(r"job_[0-9a-f]{32}")
 EVIDENCE = re.compile(r"ev_[0-9a-f]{32}")
@@ -47,7 +51,7 @@ def _indices_preuve(row):
 
 
 def _contexte_rappel(result, space, entity):
-    if (not isinstance(result, dict) or result.get("schema") != "basira-evidence/v1"
+    if (not isinstance(result, dict) or result.get("schema") not in ("basira-evidence/v1","basira-tsst-evidence/v1")
             or result.get("memory_space_id") != space or result.get("entity_id") != entity):
         raise ErreurMemoire("Basira n’a pas confirmé le périmètre du rappel.")
     rows = result.get("evidence")
@@ -72,9 +76,9 @@ def _contexte_rappel(result, space, entity):
                     raise ErreurMemoire("Basira a renvoyé deux preuves contradictoires sous la même référence.")
                 continue
             seen[identity] = signature
-        excerpts.append(text)
         if not valid_id or row.get("integrity_verified") is not True:
             continue
+        excerpts.append(text)
         sources.append({"id": identity, "texte": text})
         pos = len(excerpts)
         fields = _indices_preuve(row)
@@ -110,15 +114,19 @@ def _job_status(receipt, job, space, entity):
 
 @lru_cache(maxsize=1)
 def _sdk():
-    override = os.environ.get("SAWM_BASIRA_SDK")
-    file = Path(override).expanduser() if override else Path(__file__).with_name("basira_client.py")
-    if not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != SDK_SHA:
-        raise ErreurMemoire("SDK vocal Basira 1.2.1 introuvable ou empreinte différente.")
-    spec = importlib.util.spec_from_file_location("sawm_basira_sdk_121", file)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    here = Path(__file__).resolve().parent
+    options = [here / "basira_client.py", Path.cwd() / KIT, *[d / KIT for d in here.parents],
+               Path.home() / "Documents/3xai" / KIT]
+    if os.environ.get("SAWM_BASIRA_SDK"):
+        options = [Path(os.environ["SAWM_BASIRA_SDK"]).expanduser()]
+    for file in options:
+        if file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() == SDK_SHA:
+            spec = importlib.util.spec_from_file_location("sawm_basira_sdk_121", file)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = module
+            spec.loader.exec_module(module)
+            return module
+    raise ErreurMemoire("SDK vocal Basira 1.2.1 introuvable ou empreinte différente.")
 
 
 def _config():
@@ -143,9 +151,20 @@ def _config():
     return space, read, write
 
 
+@lru_cache(maxsize=1)
+def _transport():
+    # The official SDK accepts a shared HTTPX pool; each SDK wrapper retains its own credentials.
+    return httpx.Client(limits=httpx.Limits(max_connections=8,max_keepalive_connections=4,keepalive_expiry=40))
+
+
+def close_transport():
+    if _transport.cache_info().currsize:
+        _transport().close();_transport.cache_clear()
+
+
 @contextmanager
 def _client(space, key):
-    instance = _sdk().BasiraClient(space, key)
+    instance = _sdk().BasiraClient(space, key, http_client=_transport())
     try:
         yield instance
     finally:
@@ -238,6 +257,23 @@ class Memoire:
     def _run(self, method, *args):
         try:
             self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # Atomic profile files provide a stable read snapshot. A cloud write can hold
+            # the mutation lock for seconds; read-only audio tasks must not wait for it.
+            if method in ('identify','recall'):
+                snapshot=self._read()
+                if not snapshot or not snapshot.get('cleanup_local'):
+                    space,read,_write=_config()
+                    binding=hashlib.sha256(space.encode()).hexdigest()
+                    if snapshot and snapshot['space']!=binding:
+                        raise ErreurMemoire('Ce profil appartient à un autre espace Basira.')
+                    before=(snapshot.get('run'),snapshot.get('entity'),snapshot.get('phase')) if snapshot else None
+                    with _client(space,read) as client:
+                        result=getattr(self,'_'+method)(client,snapshot,binding,*args)
+                    after=self._read()
+                    current=(after.get('run'),after.get('entity'),after.get('phase')) if after else None
+                    if before!=current:
+                        raise ErreurMemoire('Le profil a changé pendant la lecture. Résultat écarté.')
+                    return result
             fd = os.open(self.root / "operation.lock", os.O_RDWR | os.O_CREAT, 0o600)
             with os.fdopen(fd, "r+") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -252,6 +288,18 @@ class Memoire:
                 if state and state["space"] != binding:
                     raise ErreurMemoire("Ce profil appartient à un autre espace Basira.")
                 key = read if method in ("identify", "recall") else write
+                if method in ("recall", "identify"):
+                    if method == "identify" and state and state.get("cleanup_local"):
+                        self._clear_local(state)
+                    before = (state.get("run"), state.get("entity"), state.get("phase")) if state else None
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                    with _client(space, key) as client:
+                        result = getattr(self, "_" + method)(client, state, binding, *args)
+                    after = self._read()
+                    current = (after.get("run"), after.get("entity"), after.get("phase")) if after else None
+                    if before != current:
+                        raise ErreurMemoire("Le profil a changé pendant la lecture. Résultat écarté.")
+                    return result
                 with _client(space, key) as client:
                     return getattr(self, "_" + method)(client, state, binding, *args)
         except Exception as exc:
@@ -391,16 +439,25 @@ class Memoire:
         _audio(pcm)
         return await asyncio.to_thread(self._run, "identify", pcm)
 
-    def _identify(self, client, state, binding, pcm):
+    async def identify_detail(self, pcm: bytes) -> dict:
+        _audio(pcm)
+        return await asyncio.to_thread(self._run,'identify',pcm,True)
+
+    def _identify(self, client, state, binding, pcm, details=False):
         if not state or state["phase"] != "active":
-            return False
+            return {'accepted':False,'decision':'unknown','score':None} if details else False
         if _backend(state) != "remote":
-            return False
+            return {'accepted':False,'decision':'unknown','score':None} if details else False
         if state.get("cleanup_local"):
             self._clear_local(state)
         result = client.voice_identify(pcm, [state["entity"]], channel="wideband",
                                        audio_format="pcm_s16le", sample_rate_hz=16000)
-        return result.get("decision") == "match" and result.get("entity_id") == state["entity"]
+        accepted=result.get('decision')=='match' and result.get('entity_id')==state['entity']
+        if details:
+            score=result.get('score')
+            return {'accepted':accepted,'decision':'match' if accepted else 'unknown',
+                    'score':score if type(score) in (float,int) and -1<=score<=1 else None}
+        return accepted
 
     def _require_active(self, state):
         if not state or state["phase"] != "active" or _backend(state) != "remote":
@@ -420,14 +477,25 @@ class Memoire:
         entity = state.get("entity")
         if not isinstance(entity, str) or not ENTITY.fullmatch(entity):
             raise ErreurMemoire("Le profil de mémoire ne contient aucune entité valide.")
-        for turn, job in list(state["pending"].items()):
-            receipt = client.wait_job(job, timeout=20)
-            if _job_status(receipt, job, client.space_id, entity) != "completed":
-                raise ErreurMemoire("L’écriture précédente est en cours de traitement.")
-            del state["pending"][turn]
-            self._save(state)
-        result = client.recall(query, entity_id=entity, limit=RECALL_LIMIT)
-        return _contexte_rappel(result, client.space_id, entity)
+        # Pending deposits are observed by the outbox worker, never awaited on the audio path.
+        # The local journal supplies the latest turns while Cloud ingestion catches up.
+        historical=re.search(r"\b(?:au|avant|flashback|savait le)\s+(20\d{2}-\d{2}-\d{2})\b",query,re.I)
+        cutoff=None
+        if historical:
+            try:
+                day=datetime.strptime(historical[1],'%Y-%m-%d').date()
+                cutoff=int(datetime.combine(day,datetime_time.max,ZoneInfo(os.getenv('LUMA_TIMEZONE','Europe/Paris'))).timestamp()*1000)
+            except ValueError: raise ErreurMemoire('Date historique invalide.') from None
+        if cutoff is not None:
+            result=client.flashback(query,entity_id=entity,limit=RECALL_LIMIT,as_of_knowledge_time_ms=cutoff)
+        elif os.getenv("LUMA_RECALL_MODE","tsst") == "tsst":
+            result = client.recall_tsst(query, entity_id=entity, limit=RECALL_LIMIT, timeout=2.3)
+        else:
+            result = client.recall(query, entity_id=entity, limit=RECALL_LIMIT)
+        context=_contexte_rappel(result,client.space_id,entity)
+        if cutoff is not None:
+            context['indices']['historique']={'as_of_knowledge_time_ms':cutoff,'timezone':os.getenv('LUMA_TIMEZONE','Europe/Paris')}
+        return context
 
     async def remember(self, user: str, assistant: str, turn_id: str) -> str:
         if not all(isinstance(x, str) and x.strip() for x in (user, assistant, turn_id)):
