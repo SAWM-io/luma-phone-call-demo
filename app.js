@@ -1,7 +1,7 @@
 'use strict';
 const el = id => document.getElementById(id);
 const device = document.querySelector('.device');
-let currentSpeakerName='',currentSpeakerKey='';
+let currentSpeakerName='',currentSpeakerKey='',callLanguage='fr';
 const voiceStatus=document.createElement('p');
 voiceStatus.id='call-identity';voiceStatus.hidden=true;voiceStatus.setAttribute('role','status');
 el('guide').after(voiceStatus);
@@ -32,10 +32,13 @@ function paintCallThreads(threads,memory){
     section.append(title,quotes);box.append(section);
   }
   const m=memory||{};
-  el('shared-memory-state').textContent=!call?'Aucun appel actif.':!m.enabled?'Fils de cet appel sur ce Mac.':
+  el('shared-memory-state').textContent=!m.enabled?(!call?'Aucun appel actif.':'Fils de cet appel sur ce Mac.'):
     'Basira · '+(m.queued||0)+' en file · '+(m.accepted||0)+' reçus · '+(m.confirmed||0)+' confirmés'+
     (m.recall_verified?' · '+m.recall_verified+' passages rappelés et vérifiés':'')+
     (m.last_error?' · synchronisation à vérifier':'');
+  el('metric-shared-writes').textContent=m.enabled?
+    (m.queued||0)+' en file · '+(m.accepted||0)+' reçus · '+(m.confirmed||0)+' confirmés · '+(m.failed||0)+' en échec':
+    'Journal partagé local';
 }
 function paintSpeakerHint(row){
   liveSpeaker.hidden=false;
@@ -125,7 +128,7 @@ function capturedRows(items){
 function hideUnplayedReplies(){
   for(const row of el('transcript').children){
     if(row.querySelector('b')?.textContent!=='Luma'||row.dataset.delivery==='played'||row.dataset.delivery==='redacted')continue;
-    const name=row.querySelector('b');row.replaceChildren(name,document.createTextNode('Réponse interrompue avant sa lecture complète.'));
+    const name=row.querySelector('b');name.textContent='Ligne';row.replaceChildren(name,document.createTextNode('Réponse interrompue avant sa lecture complète.'));
     row.dataset.delivery='redacted';row.title='Cette réponse non lue ne fait pas partie du fil partagé.';
   }
 }
@@ -708,7 +711,7 @@ async function supervision(){
     el('metric-recall').textContent=format(metrics.recall_ms);
     el('metric-tokens').textContent=(r.usage?.prompt_tokens||0)+' entrée · '+(r.usage?.completion_tokens||0)+' sortie';
     el('metric-writes').textContent=[['queued','en file'],['accepted','reçus'],['confirmed','confirmés'],['failed','en échec']].map(([k,v])=>(r.writes?.[k]||0)+' '+v).join(' · ');
-    el('supervisor-state').textContent=r.call?r.call.phase+' · '+r.call.identity:'Ligne au repos';
+    el('supervisor-state').textContent=r.call?r.call.phase+' · '+r.call.identity+' · '+(r.call.language==='en'?'anglais':'français'):'Ligne au repos';
     const worlds=el('speaker-worlds');worlds.replaceChildren();
     const voices=r.call?.speakers||[];
     if(!voices.length){const li=document.createElement('li');li.textContent='Aucun interlocuteur actif.';worlds.append(li);}
@@ -948,6 +951,7 @@ async function begin(wasCallback=false){
     if(typeof r.call_id!=='string'||!r.call_id)throw new Error('Identifiant d’appel manquant.');
     if(stamp!==seq){await api('hangup',{call_id:r.call_id,callback:false},true).catch(()=>{pending={id:r.call_id,callback:false};savePending(pending);});return;}
     call=r.call_id;oldId=call;resume=wasCallback||r.reprise===true;permissionNeeded=(r.needs_consent??info?.needs_consent??true)!==false;contactName=typeof r.contact_name==='string'?r.contact_name.trim().slice(0,60):'';
+    callLanguage=r.language==='en'?'en':'fr';
     // Un rechargement imprévu offre une reprise seulement sur un nouveau geste.
     privacyCopy(r.migration===true);pending=null;savePending({id:call,callback:true});
     // Alimenter la référence de la sonnerie avant le décroché, sans ouvrir le micro.
@@ -984,7 +988,7 @@ async function deliverGreeting(){
     const hello=async()=>{
       if(!current(stamp,version)||take?.confirmed||work||!['listening','muted'].includes(state))return;
       if(take?.started||take?.onset){silenceTimer=setTimeout(hello,140);return;}
-      await speakLine('Allô ?',stamp,version);
+      await speakLine(callLanguage==='en'?'Hello?':'Allô ?',stamp,version);
       if(current(stamp,version))listen(stamp);
     };
     silenceTimer=setTimeout(hello,micStage==='ready'?720:380);

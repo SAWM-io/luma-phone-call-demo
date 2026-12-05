@@ -19,6 +19,7 @@ SPEAKER = ContextVar('luma_speaker', default={})
 CALL_CONTEXT = ContextVar('luma_call_context', default=())
 CALL_THREADS = ContextVar('luma_call_threads', default=())
 CALL_EVIDENCE = ContextVar('luma_shared_call_evidence', default=())
+CALL_LANGUAGE = ContextVar('luma_call_language', default='fr')
 
 def emit(kind, **data):
     sink = EMIT.get()

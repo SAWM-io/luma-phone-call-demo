@@ -20,11 +20,11 @@ import CoreMedia
         }
         return out
     }
-    static func main() async {
-        do {
-            let locales=await SpeechTranscriber.installedLocales
-            guard let locale=locales.first(where: {$0.identifier.replacingOccurrences(of:"_",with:"-").lowercased()=="fr-fr"}) else { exit(3) }
-            let module=SpeechTranscriber(locale:locale,preset:.progressiveTranscription)
+    static func installed(_ locales: [Locale], requested: String) -> Locale? {
+        return locales.first(where: { $0.identifier.replacingOccurrences(of:"_",with:"-").lowercased()==requested.lowercased() })
+            ?? locales.first(where: { $0.language.languageCode?.identifier==String(requested.prefix(2)) })
+    }
+    static func stream<M: SpeechModule>(_ module: M, text: (M.Result) -> String) async throws {
             let engine=SpeechAnalyzer(modules:[module],options:.init(priority:.userInitiated,modelRetention:.processLifetime))
             guard let format=await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith:[module]),
                   let input=AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:16000,channels:1,interleaved:false),
@@ -58,8 +58,13 @@ import CoreMedia
                         supplied=true;flag.pointee = .haveData;return source
                     }
                     if status == .error { throw conversionError ?? NSError(domain:"Convert",code:1) }
-                    if dest.frameLength>0 { continuation.yield(AnalyzerInput(buffer:dest,bufferStartTime:CMTime(value:frames,timescale:16000))) }
-                    frames+=Int64(count)
+                    // The converter may round a chunk by one native-rate sample.
+                    // Timestamp the actual converted output to avoid overlapping
+                    // buffers (DictationTranscriber rejects even tiny overlaps).
+                    if dest.frameLength>0 {
+                        continuation.yield(AnalyzerInput(buffer:dest,bufferStartTime:CMTime(value:frames,timescale:Int32(format.sampleRate))))
+                        frames+=Int64(dest.frameLength)
+                    }
                 }
             }
             let finalizer=Task {
@@ -68,13 +73,37 @@ import CoreMedia
             }
             var stable=""; var last=""
             for try await result in module.results {
-                let text=String(result.text.characters)
-                last=(stable+" "+text).trimmingCharacters(in:.whitespacesAndNewlines)
+                let current=text(result)
+                last=(stable+" "+current).trimmingCharacters(in:.whitespacesAndNewlines)
                 send(last,false)
                 if result.isFinal { stable=last }
             }
             try await finalizer.value
             send(last,true)
+    }
+    static func main() async {
+        do {
+            var args=Array(CommandLine.arguments.dropFirst())
+            var requested="fr-FR"
+            if args.first=="--locale" {
+                guard args.count==2 else { exit(2) }
+                switch args[1].replacingOccurrences(of:"_",with:"-").lowercased() {
+                case "fr","fr-fr":requested="fr-FR"
+                case "en","en-us":requested="en-US"
+                default:exit(2)
+                }
+                args.removeAll()
+            }
+            guard args.isEmpty else { exit(2) }
+            if let locale=installed(await SpeechTranscriber.installedLocales,requested:requested) {
+                let module=SpeechTranscriber(locale:locale,preset:.progressiveTranscription)
+                try await stream(module) { String($0.text.characters) };return
+            }
+            if let locale=installed(await DictationTranscriber.installedLocales,requested:requested) {
+                let module=DictationTranscriber(locale:locale,preset:.progressiveLongDictation)
+                try await stream(module) { String($0.text.characters) };return
+            }
+            exit(3)
         } catch { exit(4) }
     }
 }

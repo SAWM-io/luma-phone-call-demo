@@ -71,7 +71,7 @@ def refus_net(heard):
                 or re.fullmatch(r"(?:non[, ]+merci|au revoir|merci[, ]+au revoir|je (?:ne )?suis pas interesse[e]?)",words))
 
 
-def hesitation(heard, last_tone, previous, *, souvenir_retrouve=False):
+def hesitation(heard, last_tone, previous, *, souvenir_retrouve=False, language='fr'):
     """Un son de réflexion court ; aucune lecture ni inférence biométrique."""
     words = simple(heard)
     if re.search(r"\b(?:inquiet\w*|angoiss\w*|fatigu\w*|triste|peur|stress\w*|perdu\w*)\b",words):
@@ -84,6 +84,10 @@ def hesitation(heard, last_tone, previous, *, souvenir_retrouve=False):
         order = ("Voyons…","Hmm…","Attendez…")
     else:
         order = ("Hmm…","Attendez…","Voyons…")
+    if language=='en':
+        translations={'Hmm…':'Hmm…','Une seconde…':'One second…','Attendez…':'Just a moment…',
+                      'Ah oui…':'Ah, yes…','Voyons…':'Let me see…'}
+        order=tuple(translations[text] for text in order)
     return order[(order.index(previous)+1)%len(order)] if previous in order else order[0]
 
 

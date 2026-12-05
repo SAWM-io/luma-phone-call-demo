@@ -3,14 +3,17 @@ import asyncio
 import json
 from pathlib import Path
 import struct
+from temps_reel import CALL_LANGUAGE
 
 class TranscriptionFlux:
     def __init__(self, callback):
         self.callback=callback; self.proc=None; self.reader=None
         self.text='';self.final=False;self.total=0
+        self.locale='en-US' if CALL_LANGUAGE.get()=='en' else 'fr-FR'
 
     async def start(self):
         self.proc=await asyncio.create_subprocess_exec(str(Path(__file__).with_name('transcrire_flux')),
+            '--locale',self.locale,
             stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
         async def read():
             while line:=await self.proc.stdout.readline():

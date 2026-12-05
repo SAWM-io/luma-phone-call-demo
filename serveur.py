@@ -28,7 +28,8 @@ from identite import CONTACT_EXEMPLE, identite_declaree, simple
 from expression import Ton, hesitation, refus_net
 import numpy as np
 import experience_luma
-from temps_reel import EMIT, EXTERNAL, Supervision, MemoryRouter, emit, setting, SPEAKER, CALL_CONTEXT, CALL_THREADS, CALL_EVIDENCE
+from temps_reel import EMIT, EXTERNAL, Supervision, MemoryRouter, emit, setting, SPEAKER, CALL_CONTEXT, CALL_THREADS, CALL_EVIDENCE, CALL_LANGUAGE
+from langues import desired_language
 from recherche import Recherche
 from audio_flux import TranscriptionFlux
 from continuite_vocale import ContinuiteVocale
@@ -87,6 +88,10 @@ class Delivered(Ref):
 @dataclass
 class Call:
     id: str = field(default_factory=lambda: secrets.token_urlsafe(24))
+    conversation_id: str = ''
+    shared_continuation: bool = False
+    shared_sequence: int = 0
+    shared_sequence_offset: int = 0
     phase: str = "sonnerie"
     profile: str = ""
     contact: str = CONTACT_EXEMPLE
@@ -94,6 +99,8 @@ class Call:
     needs_consent: bool = True
     consent: bool = False
     identity: str = "pending"
+    language: str = 'fr'
+    language_source: str = 'default'
     name: str | None = None
     resume_due: bool = False
     resume_read: asyncio.Task | None = None
@@ -155,6 +162,50 @@ class Call:
     recognition: str = "uncertain"
     last_remote_voice: float = 0.0
     busy: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def __post_init__(self):
+        if not self.conversation_id:self.conversation_id=self.id
+
+
+@dataclass(frozen=True)
+class SharedContinuation:
+    """One explicit callback, RAM only. No voice, private profile or audio tokens."""
+    conversation_id: str
+    rows: tuple
+    language: str
+    language_source: str
+    last_tone: str
+    sequence: int
+    expires: float
+
+
+def shared_continuation(c):
+    # Fil's public views contain finalized heard/played speech only. Its bounded
+    # per-speaker quotes may outlive the smaller shared chronological window.
+    rows={}
+    for row in c.fil.context(max_events=256):
+        rows[(row['sequence'],row['role'],row['turn_id'])]=row
+    for thread in c.fil.threads(max_speakers=9,max_quotes=24):
+        for row in thread['quotes']:
+            rows[(row['sequence'],row['role'],row['turn_id'])]=row
+    ordered=tuple(rows[key] for key in sorted(rows))
+    return SharedContinuation(c.conversation_id,ordered,c.language,c.language_source,c.last_tone,
+                              c.shared_sequence,time.monotonic()+48*3600)
+
+
+def restore_shared_thread(record):
+    """Replay quotes, not opaque segment tokens or the old speaker authority."""
+    thread=FilAppel()
+    for row in record.rows:
+        # A browser can restart its turn counter on the next physical call.
+        old_turn='past_'+hashlib.sha256((record.conversation_id+'|'+row['turn_id']).encode()).hexdigest()
+        if row['role']=='user' and row['delivery']=='heard':
+            thread.user(old_turn,row['speaker_id'],row['label'],row['text'],
+                        verified=row['verified'],source=row['source'])
+        elif row['role']=='assistant' and row['delivery']=='played':
+            token=thread.propose(old_turn,row['text'])
+            if token:thread.delivered(token)
+    return thread
 
 
 class Journal:
@@ -318,6 +369,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         return ms
     journal = Journal(root)
     call = None
+    pending_callback=None
     profile_lock = asyncio.Lock()
     wake_writer = asyncio.Event()
     avis_soumis = asyncio.Event()
@@ -333,28 +385,45 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
              'known':False,'queued':0,'accepted':0,'confirmed':0,'failed':0,
              'scope':'call/shared','expiry_hours':48,'expiry_deletes_remote':False}
         if call_memory is not None and c:
-            try:out.update(call_memory.status(c.id))
+            try:out.update(call_memory.status(c.conversation_id))
             except Exception:out['last_error']='status_unavailable'
         if call_memory_error:out['last_error']=call_memory_error
         return out
 
     def bind_call_memory(c):
-        if call_memory is None:return
         def heard(row):
-            if not call_memory_ready:return
+            row={**row,'sequence':c.shared_sequence_offset+row['sequence']}
+            c.shared_sequence=max(c.shared_sequence,row['sequence'])
+            if call_memory is None or not call_memory_ready:return
             try:
-                if call_memory.enqueue(c.id,{**row,'shared':True}):known_call_memories.add(c.id)
+                # The physical call namespaces otherwise reusable browser turn IDs.
+                row['turn_id']='call_'+hashlib.sha256((c.id+'|'+row['turn_id']).encode()).hexdigest()
+                if call_memory.enqueue(c.conversation_id,{**row,'shared':True}):known_call_memories.add(c.conversation_id)
             except Exception:
                 supervision.event('call_memory.enqueue',call_id=c.id,status='unavailable')
         c.fil.on_event=heard
 
-    async def express(c,tid,history,text,memories,reprise,*,_call_query=None,**opts):
-        """Local speaker threads are immediate; native shared evidence never stalls audio."""
-        query=(_call_query if _call_query is not None else text)
+    def remember_language(c,text):
+        opposite='en' if c.language=='fr' else 'fr'
+        explicit=desired_language(text,opposite,allow_greeting=False)
+        value=desired_language(text,c.language,allow_greeting=c.language_source=='default')
+        if explicit!=opposite:c.language_source='live_utterance'
+        if value!=c.language:
+            c.language=value;c.language_source='live_utterance'
+            trace.event('language.changed',call_id=c.id,epoch=c.epoch,language=value)
+
+    async def transcribe(c,data):
+        token=CALL_LANGUAGE.set(c.language)
+        try:return await model.transcribe(data)
+        finally:CALL_LANGUAGE.reset(token)
+
+    async def synthesize(c,text,ton):
+        token=CALL_LANGUAGE.set(c.language if c else 'fr')
+        try:return await voice.synthese(text,ton)
+        finally:CALL_LANGUAGE.reset(token)
+
+    def schedule_shared_recall(c,tid,query):
         query=' '.join(query.split())[:1500] if isinstance(query,str) else ''
-        threads=c.fil.threads(query=query,max_speakers=4,max_quotes=3)
-        for thread in threads:
-            for quote in thread['quotes']:quote['text']=quote['text'][:600]
         now=time.monotonic();key=simple(query)
         cached=c.call_memory_cache.get(key)
         due=cached is None or now-cached['at']>(15 if cached['rows'] else 1)
@@ -363,7 +432,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             async def read_shared():
                 begun=time.perf_counter()
                 try:
-                    rows=await call_memory.recall(c.id,query,limit=8)
+                    rows=await call_memory.recall(c.conversation_id,query,limit=8)
                     if call is c and c.phase!='termine':
                         c.call_memory_cache[key]={'at':time.monotonic(),'rows':rows[:8] if isinstance(rows,list) else []}
                         while len(c.call_memory_cache)>8:c.call_memory_cache.pop(next(iter(c.call_memory_cache)))
@@ -379,6 +448,17 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     c.call_memory_reads.pop(key,None)
             task=asyncio.create_task(read_shared());c.call_memory_reads[key]=task
             background_reads.add(task);task.add_done_callback(background_reads.discard)
+
+    async def express(c,tid,history,text,memories,reprise,*,_call_query=None,**opts):
+        """Local speaker threads are immediate; native shared evidence never stalls audio."""
+        query=(_call_query if _call_query is not None else text)
+        remember_language(c,query)
+        query=' '.join(query.split())[:1500] if isinstance(query,str) else ''
+        threads=c.fil.threads(query=query,max_speakers=4,max_quotes=3)
+        for thread in threads:
+            for quote in thread['quotes']:quote['text']=quote['text'][:600]
+        schedule_shared_recall(c,tid,query)
+        now=time.monotonic()
         evidence=[];seen=set()
         for cached in sorted(c.call_memory_cache.values(),key=lambda row:row['at'],reverse=True):
             if now-cached['at']>30:continue
@@ -389,8 +469,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 if len(evidence)>=8:break
             if len(evidence)>=8:break
         threads_token=CALL_THREADS.set(tuple(threads));evidence_token=CALL_EVIDENCE.set(tuple(evidence))
+        language_token=CALL_LANGUAGE.set(c.language)
         try:return await model.expression(history,text,memories,reprise,**opts)
         finally:
+            CALL_LANGUAGE.reset(language_token)
             CALL_EVIDENCE.reset(evidence_token);CALL_THREADS.reset(threads_token)
 
     def name_live_speaker(c,speaker,label):
@@ -562,7 +644,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     @app.get("/api/ligne")
     async def line():
-        return {"service":"sawm-appel-vocal-local","version":17}
+        return {"service":"sawm-appel-vocal-local","version":18}
 
     @app.get("/api/status")
     async def status():
@@ -638,15 +720,26 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     @app.post("/api/start")
     async def start():
-        nonlocal call
+        nonlocal call,pending_callback
         health = await status()
         if not health["can_start"]:
             raise HTTPException(503, "Un service est indisponible. Consultez les détails sur la page.")
         stop(call)
         call = Call(contact=journal.contact(),reprise=health["enrolled"] or health["migration"], needs_consent=health["needs_consent"])
+        retained=pending_callback;pending_callback=None
+        if retained is not None and time.monotonic()<retained.expires:
+            call.conversation_id=retained.conversation_id;call.shared_continuation=True
+            call.language=retained.language;call.language_source=retained.language_source
+            call.last_tone=retained.last_tone
+            call.fil=restore_shared_thread(retained)
+            call.shared_sequence=retained.sequence;call.shared_sequence_offset=retained.sequence
         bind_call_memory(call)
+        if call.shared_continuation:
+            query=' '.join(row['text'] for row in reversed(call.fil.context()) if row['role']=='user')[:1500]
+            schedule_shared_recall(call,'callback',query)
         trace.event('call.start',call_id=call.id,epoch=call.epoch)
-        return {"call_id":call.id, "reprise":call.reprise, "enrolled":health["enrolled"],
+        return {"call_id":call.id,'conversation_id':call.conversation_id,'shared_continuation':call.shared_continuation,
+                'language':call.language,"reprise":call.reprise, "enrolled":health["enrolled"],
                 "needs_consent":call.needs_consent, "contact_name":call.contact, "poste":POSTE, "migration":health["migration"]}
 
     @app.post("/api/answer")
@@ -657,8 +750,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         c.consent = c.consent or req.consent
         if c.phase == "sonnerie":
             c.phase = "ecoute"
-        say="" if c.reprise else f"Bonjour {c.contact}, c’est Luma, l’assistante IA. Vous avez une minute ?"
-        return {"ok":True,"reprise":c.reprise,"ton":"chaleureux","say":say,
+        say="" if c.reprise else (f"Hello {c.contact}, I’m Luma, the AI assistant. Do you have a minute?" if c.language=='en' else
+                                   f"Bonjour {c.contact}, c’est Luma, l’assistante IA. Vous avez une minute ?")
+        return {"ok":True,"reprise":c.reprise,'language':c.language,"ton":"chaleureux","say":say,
                 "segment_id":c.fil.propose('greeting',say)}
 
     @app.get("/api/progress")
@@ -941,8 +1035,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         c.guest_introduced=True
         if world.name:
             name=world.name
+            if c.language=='en':return f"Oh, I thought I had {c.contact} on the phone. Hello {name}! I’m listening."
             return f"Ah, je pensais avoir {c.contact} au téléphone. Bonjour {name} ! Je vous écoute pour la suite."
         c.asked_name=True
+        if c.language=='en':return f"Oh, I thought I was speaking to {c.contact}! I’m Luma. Who am I speaking to?"
         return f"Ah, je croyais parler à {c.contact} ! C’est Luma. À qui ai-je le plaisir de parler ?"
 
     def note(c, turn_id, heard, said):
@@ -1198,7 +1294,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             try:
                 begun=time.perf_counter()
                 try:
-                    async with asyncio.timeout(4):heard=await model.transcribe(data)
+                    async with asyncio.timeout(4):heard=await transcribe(c,data)
                     heard=heard.strip() if isinstance(heard,str) else ''
                 except Exception:heard=''
                 active(c.id)
@@ -1235,7 +1331,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         if valid:
             begun=time.perf_counter()
             try:
-                async with asyncio.timeout(10):texts=await asyncio.gather(*(model.transcribe(bytes(t)) for t in tracks))
+                async with asyncio.timeout(10):texts=await asyncio.gather(*(transcribe(c,bytes(t)) for t in tracks))
                 valid=all(isinstance(t,str) and t.strip() for t in texts)
             except Exception:valid=False
             active(c.id)
@@ -1270,6 +1366,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                         c.voice_bank.link_declared_name(speaker,claim['prenom'],req.turn_id,hashlib.sha256(tracks[index-1]).hexdigest())):
                     label=claim['prenom'];update['name']=label
                     name_live_speaker(c,speaker,label)
+                remember_language(c,text)
                 c.worlds.share(text)
                 row={'turn_id':child,'speaker_id':speaker,'name':label,'text':text.strip()[:4000],
                      'recognition':'separated_audio','verified':False,'candidate_id':candidate,
@@ -1337,9 +1434,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         streamed=c.transcripts.pop(req.turn_id,None)
         if isinstance(streamed,asyncio.Future):
             try: heard=(await asyncio.wait_for(asyncio.shield(streamed),.8)).strip()
-            except (TimeoutError,RuntimeError): heard=(await model.transcribe(data)).strip()
-        else: heard=(await model.transcribe(data)).strip()
-        if not heard: heard=(await model.transcribe(data)).strip()
+            except (TimeoutError,RuntimeError): heard=(await transcribe(c,data)).strip()
+        else: heard=(await transcribe(c,data)).strip()
+        if not heard: heard=(await transcribe(c,data)).strip()
+        remember_language(c,heard)
         emit('transcript',text=heard,final=True)
         elapsed(c,req.turn_id,'stt_final_ms',stamp)
         active(c.id)
@@ -1435,7 +1533,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 c.identity='pending';c.name=None;c.asked_name=False;c.declared_other=False
                 c.sample.clear();c.voiced_frames=0;c.current.clear()
         c.worlds.share(heard)
-        c.waiting_line = hesitation(heard, c.last_tone, c.waiting_line)
+        c.waiting_line = hesitation(heard, c.last_tone, c.waiting_line,language=c.language)
         if c.identity == "pending" and refus_net(heard):
             c.voice_check = None
             c.sample.clear()
@@ -1589,7 +1687,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             if context.get('sources'):
                 emit('memory.result',level=MemoryRouter.level(heard),sources=context['sources'],historical=context.get('indices',{}).get('historique'))
             if ms is not None and context.get("sources"):
-                c.waiting_line = hesitation(heard, c.last_tone, None, souvenir_retrouve=True)
+                c.waiting_line = hesitation(heard, c.last_tone, None, souvenir_retrouve=True,language=c.language)
             if failed_read and memory_request and not context.get('sources') and not history:
                 say, ton = "Je cherche encore le passage précis dans nos anciens échanges.", "pensif"
             else:
@@ -1612,13 +1710,21 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         else:
             greeting = brief_pickup or re.fullmatch(r"(?:all[oô]|allah|hello|bonjour|salut|oui|all[oô][, ]+oui|oui[, ]+all[oô])[.!?,\s]*",heard,re.I)
             if not say and greeting and not c.current and c.identity=="pending":
-                say = (f"Allô, c’est Luma, je vous rappelle. Je parle bien à {c.contact} ?" if c.reprise else
-                       f"Bonjour, c’est Luma, l’assistante IA. Je parle bien à {c.contact} ?")
+                if c.language=='en':
+                    say=(f"Hello, it’s Luma calling again. Am I speaking to {c.contact}?" if c.reprise else
+                         f"Hello, I’m Luma, the AI assistant. Am I speaking to {c.contact}?")
+                else:
+                    say = (f"Allô, c’est Luma, je vous rappelle. Je parle bien à {c.contact} ?" if c.reprise else
+                           f"Bonjour, c’est Luma, l’assistante IA. Je parle bien à {c.contact} ?")
                 c.asked_owner = True
             elif not say and c.identity=="pending" and c.asked_owner and re.fullmatch(r"(?:oui|oui c.est moi|c.est moi|oui tout à fait)[.!?,\s]*",heard,re.I):
                 c.asked_owner=False
-                say = ("Je vous écoute, vous alliez me dire quelque chose ?" if c.reprise else
-                       "Enchantée ! De quoi aimeriez-vous parler ?")
+                if c.language=='en':
+                    say=("I’m listening. What would you like to continue with?" if c.reprise else
+                         "Nice to meet you! What would you like to discuss?")
+                else:
+                    say = ("Je vous écoute, vous alliez me dire quelque chose ?" if c.reprise else
+                           "Enchantée ! De quoi aimeriez-vous parler ?")
             else:
                 c.asked_owner = False
             if not say:
@@ -1702,7 +1808,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     tracks=[bytes(track) for track in proposed]
             if tracks:
                 try:
-                    async with asyncio.timeout(10):texts=await asyncio.gather(*(model.transcribe(track) for track in tracks))
+                    async with asyncio.timeout(10):texts=await asyncio.gather(*(transcribe(c,track) for track in tracks))
                     if not all(isinstance(text,str) and text.strip() for text in texts):tracks=[]
                 except Exception:tracks=[]
                 active(c.id)
@@ -1728,6 +1834,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     rows.append(row)
                     c.fil.user(child,row['speaker_id'],label,row['text'],verified=False,
                                source='separated_audio' if len(tracks)==2 else 'live_call')
+                    remember_language(c,row['text'])
                     c.worlds.share(row['text'])
                 retain_live_guests(c,updates)
             diagnostic={'status':state if state in {'clean','overlap','uncertain','unavailable'} else 'unavailable',
@@ -1864,13 +1971,18 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     @app.post("/api/hangup")
     async def hangup(req: Hangup):
+        nonlocal pending_callback
         if call and call.id == req.call_id:
+            if req.callback and call.phase!='termine':pending_callback=shared_continuation(call)
+            elif not req.callback:pending_callback=None
             stop(call)
-        return {"ok":True,"callback":req.callback}
+            return {"ok":True,"callback":bool(req.callback and pending_callback is not None)}
+        return {"ok":True,"callback":False}
 
     @app.post("/api/forget")
     async def forget():
-        nonlocal call
+        nonlocal call,pending_callback
+        pending_callback=None
         stop(call)
         call = None
         await continuity.close()
@@ -1896,7 +2008,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
     async def say(req: Speech, request:Request):
         c=active(req.call_id) if req.call_id else None
         tid=req.turn_id or 'greeting'
-        task=asyncio.create_task(voice.synthese(req.text,req.ton))
+        task=asyncio.create_task(synthesize(c,req.text,req.ton))
         if c: c.speech_tasks.setdefault(tid,set()).add(task)
         try:
             return Response(await task,media_type='audio/wav')
@@ -1922,6 +2034,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         ready=asyncio.get_running_loop().create_future()
         async def produce():
             started=time.perf_counter()
+            language_token=CALL_LANGUAGE.set(c.language if c else 'fr')
             try:
                 if hasattr(voice,'flux'):
                     async with aclosing(voice.flux(req.text,req.ton)) as audio:
@@ -1931,7 +2044,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                                 ready.set_result(True)
                             await queue.put(struct.pack('!I',len(pcm))+pcm)
                 else:
-                    data=await voice.synthese(req.text,req.ton)
+                    data=await synthesize(c,req.text,req.ton)
                     with wave.open(io.BytesIO(data),'rb') as wav:
                         if wav.getparams()[:3]!=(1,2,24000):raise RuntimeError('Format vocal invalide.')
                         while pcm:=wav.readframes(2048):
@@ -1948,6 +2061,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 if not ready.done():ready.set_result(False)
                 # Explicit error frame: a truncated phrase must not look complete.
                 await queue.put(struct.pack('!I',0xffffffff))
+            finally:CALL_LANGUAGE.reset(language_token)
         task=asyncio.create_task(produce())
         if c:c.speech_tasks.setdefault(tid,set()).add(task)
         def detach():
@@ -2027,7 +2141,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                        'accepted':sum(n for sent,ok,n in rows if sent and ok==0),
                        'confirmed':sum(n for _,ok,n in rows if ok==1),
                        'failed':sum(n for _,ok,n in rows if ok==-1)}
-        out['call']={'id':call.id,'phase':call.phase,'identity':call.identity,'epoch':call.epoch,'speaker_id':call.worlds.active,'recognition':call.recognition,'topics':call.worlds.topics,'speakers':([{'speaker_id':'owner','declared_name':call.contact,'persistent':True,'scope':'person/private','active':call.worlds.active=='owner'}] if call.owner_profile else [])+call.worlds.view()} if call else None
+        out['call']={'id':call.id,'conversation_id':call.conversation_id,'shared_continuation':call.shared_continuation,'phase':call.phase,'identity':call.identity,'language':call.language,'language_source':call.language_source,'epoch':call.epoch,'speaker_id':call.worlds.active,'recognition':call.recognition,'topics':call.worlds.topics,'speakers':([{'speaker_id':'owner','declared_name':call.contact,'persistent':True,'scope':'person/private','active':call.worlds.active=='owner'}] if call.owner_profile else [])+call.worlds.view()} if call else None
         return out
 
     @app.get('/api/trace')
@@ -2124,7 +2238,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     c.resume_read=asyncio.create_task(resume_context(c,c.profile,text,tid))
                     background_reads.add(c.resume_read);c.resume_read.add_done_callback(finished_read)
                     supervision.event('memory.prefetch',call_id=c.id,turn_id=tid,epoch=c.epoch,level=MemoryRouter.level(text))
-            helper=TranscriptionFlux(partial);await helper.start()
+            language_token=CALL_LANGUAGE.set(c.language)
+            try:
+                helper=TranscriptionFlux(partial);await helper.start()
+            finally:CALL_LANGUAGE.reset(language_token)
             async with asyncio.timeout(25):
                 while True:
                     msg=await ws.receive()

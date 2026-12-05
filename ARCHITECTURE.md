@@ -1,4 +1,4 @@
-# Luma real-time architecture · version 17
+# Luma real-time architecture · version 18
 
 ## Data flow
 
@@ -41,7 +41,11 @@ flowchart LR
   Basira --> Receipt[Confirm receipt before opinion projection]
 ```
 
-The fragment bank never grants private-memory access. It accumulates unique voiced intervals, keeps a fixed canonical vector for learning and abstains on ambiguous matches. Coherent auxiliary references may classify a later fragment without learning from it when canonical similarity is weaker. Names require an exact declaration from that provisional track. A similarity to the owner cannot erase a competing guest reference. Temporary references and quoted threads are cleared at hangup.
+The fragment bank never grants private-memory access. It accumulates unique voiced intervals, keeps a fixed canonical vector for learning and abstains on ambiguous matches. Coherent auxiliary references may classify a later fragment without learning from it when canonical similarity is weaker. Names require an exact declaration from that provisional track. A similarity to the owner cannot erase a competing guest reference. Temporary voice references are cleared at every hangup; shared quotes survive only an explicit pending callback.
+
+Each physical call has a fresh call ID and speaker state. An explicit local callback may continue the original conversation ID, rehydrating only finalized shared heard/played quotes and language in a bounded new thread. Old segment tokens and private snapshots are never reused. New shared events use that same Basira entity with increasing sequence values; replayed historical quotes are not enqueued again. Permanent end, forget or a server restart clears the in-memory callback continuation.
+
+The call language is separate from identity and historical evidence. Only current live language requests (or an initial unambiguous greeting) select French/English. The model prompt, file/partial Apple ASR and Cartesia tasks receive the same task-local language value; web pages and old quotations cannot change it. English uses the installed DictationTranscriber when SpeechTranscriber has no English asset. Resampled streaming input is timestamped using the cumulative converted frame count to avoid overlap at sample boundaries.
 
 Incoming analysis has one active background scan per call. Finalized long-speech chunks are ingested without invoking the language model; replies wait for prior ingestions. Local per-speaker threads are immediate. Optional native shared-call writes and recalls run separately, with bounded queues and actual confirmation counts; a cold recall does not block the first answer. Cloud access expiry and remote deletion are distinct, and explicit purge failures remain visible. This path supports two voices on one local microphone; it provides no Teams connector or multi-source meeting capture.
 

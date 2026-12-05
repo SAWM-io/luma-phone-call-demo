@@ -9,6 +9,7 @@ import wave
 import httpx
 
 from voix_luma import MAX_AUDIO, VoixLuma, hesitation
+from temps_reel import CALL_LANGUAGE
 
 CONFIG = Path.home() / ".config/sawm/luma-cartesia.json"
 RATE = 24000
@@ -74,12 +75,14 @@ class VoixCartesia:
             raise ValueError("La synthèse attend du texte.")
         if not self._config.get("api_key"):
             raise ErreurVoix("cartesia_not_configured")
-        key = (hesitation(text), ton)
-        if key[0] and key in self._hesitations:
+        language=CALL_LANGUAGE.get() if CALL_LANGUAGE.get() in {'fr','en'} else 'fr'
+        fixed=hesitation(text)
+        key = (language,fixed,ton)
+        if fixed and key in self._hesitations:
             yield self._hesitations[key]
             return
         payload = {"model_id": self._config["model_id"], "transcript": text,
-                   "voice": {"id": self._config["voice_id"]}, "language": "fr",
+                   "voice": {"id": self._config["voice_id"]}, "language": language,
                    "output_format": {"container": "raw", "encoding": "pcm_s16le", "sample_rate": RATE},
                    "generation_config": {"speed": SPEED.get(ton, 1.0)}}
         headers = {"Authorization": "Bearer " + self._config["api_key"],
@@ -105,7 +108,7 @@ class VoixCartesia:
                             if not even:
                                 continue
                             pcm, pending = pending[:even], pending[even:]
-                            if key[0] and total <= RATE * 2 * 6:
+                            if fixed and total <= RATE * 2 * 6:
                                 cache.extend(pcm)
                             emitted = True
                             self.last_error = ""
@@ -114,7 +117,7 @@ class VoixCartesia:
                                 yield pcm[pos:pos + 4096]
                         if pending or not emitted:
                             raise ErreurVoix("cartesia_invalid_audio")
-                if key[0] and total <= RATE * 2 * 6:
+                if fixed and total <= RATE * 2 * 6:
                     self._hesitations[key] = bytes(cache)
                 return
             except (httpx.HTTPError, TimeoutError):

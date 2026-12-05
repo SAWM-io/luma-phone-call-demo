@@ -1,4 +1,14 @@
-# Validation · 5 December 2026
+# Validation · 6 December 2026
+
+## Version 18 · conversation continuity and French/English
+
+329 Python tests ran in 22.761 seconds with no failures (one optional native-language test skipped in the general run and passed separately). Both full and progressive Chrome suites passed with zero JavaScript errors. New regressions cover unknown → verified owner → unknown context, played versus unplayed replies, shared-entity reuse on explicit callback, fresh private authorization, old playback-token rejection, monotonic event ordering and permanent-end isolation. Language preferences survive voice changes and recent-context rollover; a greeting cannot override an explicit preference.
+
+A real DeepSeek Flash completion answered in English and correctly recalled a synthetic proposal of Tuesday at ten from shared context in 713 ms, without personal-memory input or TTS. See [the synthetic dialogue receipt](essais/dialogue-anglais-v18.json).
+
+The installed French SpeechTranscriber and English DictationTranscriber both passed file and progressive transcription with synthetic Apple voices. Both emitted a genuine partial result before end of input. The converted-audio timestamp clock was corrected to prevent the English dictation engine rejecting overlapping timestamps after resampling. A real English Cartesia synthesis used the existing configured voice, produced its first PCM after 262 ms and completed a 4.96-second synthetic phrase in 605 ms. Local English dictation recovered its day and time correctly. See [the audio-language receipt](essais/audio-languages-v18.json). These are component timings, not complete human-call latency or recognition guarantees.
+
+Explicit local callbacks now retain finalized shared quotes, language and the same shared Basira conversation entity. The next physical call has fresh speaker/private state; no old audio token, personal journal or cached private evidence grants access. Ending the conversation clears the pending continuation. This continuation is RAM-only and is not restored after restarting the service. Cloud storage confirmation, active conversation context and authorized personal recall remain distinct.
 
 ## Version 17 · progressive voice fragments and shared threads
 
