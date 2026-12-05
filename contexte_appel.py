@@ -135,8 +135,9 @@ class FilAppel:
             return False
         return turn.setdefault('audio_digest', digest) == digest
 
-    def user(self, turn_id, speaker_id, label, text, verified=False):
+    def user(self, turn_id, speaker_id, label, text, verified=False, source='live_call'):
         """Record one final input per turn; repeats cannot rename its speaker."""
+        if source not in {'live_call','separated_audio'}:return False
         text = self._text(text)
         if not text or not isinstance(speaker_id, str) or not speaker_id:
             return False
@@ -148,8 +149,8 @@ class FilAppel:
         self._append({'sequence': self._sequence, 'turn_id': turn_id,
                       'speaker_id': speaker_id[:100],
                       'label': label.strip()[:80] if isinstance(label, str) and label.strip() else 'Voix non attribuée',
-                      'role': 'user', 'text': text, 'verified': verified is True,
-                      'source': 'live_call', 'delivery': 'heard'})
+                      'role': 'user', 'text': text, 'verified': verified is True and source=='live_call',
+                      'source': source, 'delivery': 'heard'})
         return True
 
     def _remove_segment(self, token):

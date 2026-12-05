@@ -121,7 +121,7 @@ These are time budgets, not latency promises. The first sentence can play before
 
 ## Upgrade and rollback
 
-Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The launcher recognizes versions 1–14, verifies that the listening process belongs to this exact app and owner, and replaces it with version 15. It preserves the owner profile and private journal. It does not touch the production Basira service. Do not start a second copy against the same profile to perform benchmarks.
+Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The launcher recognizes versions 1–15, verifies that the listening process belongs to this exact app and owner, and replaces it with version 16. It preserves the owner profile and private journal. It does not touch the production Basira service. Do not start a second copy against the same profile to perform benchmarks.
 
 The **Chronologie des traitements** panel and **Télécharger les logs de cet appel** export show metadata-only stage timings across speaker changes. Private rotating files are `trace-appel.jsonl` and `trace-appel.1.jsonl` under the state directory, capped at 512 KiB each with mode 0600. Logging failure increments a diagnostic counter and never stops speech. Do not publish the separate service log or journal as a substitute for this sanitized export.
 
@@ -140,3 +140,30 @@ On an existing SAWM Mac, the pinned legacy WeSpeaker runtime is reused automatic
 `LUMA_ATTEMPT_DEADLINE=3.5` bounds each of at most two generation attempts. The second uses plain spoken text to avoid repeating a broken JSON-format response. Only complete text actually received is retained after a partial failure; provider availability is not guaranteed. `test_stream_resilience.py` injects blank JSON, malformed/truncated replies, disconnects, invalid credentials and cancellation. `test_interlocuteurs.py` covers named guests, owner return, temporary-guest return, short-take accumulation and private-memory isolation.
 
 On the phone, let the original speaker be verified, have another consenting speaker answer, then return without saying the original name. Also test a call initially answered by the guest. The current-speaker panel and per-turn provider diagnostics show what actually happened. Call participants not enrolled in Basira retain temporary contexts only for that call.
+
+
+## Experimental two-voice overlap
+
+This opt-in path processes at most two simultaneous voices after each utterance, with a 12-second input limit. It does not connect to Teams and is not a causal streaming separator. Detected mixed/separated speech uses shared call context only; it cannot enroll or authorize personal memory.
+
+Install the pinned models explicitly (about 26 MB). No microphone or conversation is uploaded:
+
+```sh
+python3 installer_chevauchement.py --download
+python3 installer_chevauchement.py --verify
+```
+
+The installer targets `~/Library/Application Support/SAWM/Appel local/overlap`. It preserves both pinned model cards and a notice with upstream credits/license declarations. The separator card declares CC-BY-SA-4.0; its upstream card has a CC-BY-SA-3.0/4.0 discrepancy recorded in that notice. Review those source terms for distribution. Detection uses the MIT-declared Pyannote export.
+
+Reuse the local voice environment installed earlier, which includes ONNX Runtime 1.32.0 and NumPy. Save the following local configuration as `~/.config/sawm/luma-overlap.json` with mode 0600. Adjust paths if your environment differs; Python must have compatible NumPy and ONNX Runtime available.
+
+```json
+{
+  "enabled": true,
+  "model_dir": "~/Library/Application Support/SAWM/Appel local/overlap",
+  "python": "~/Library/Application Support/SAWM/Appel local-voix/env/bin/python",
+  "runtime": "~/Library/Application Support/SAWM/Appel local-voix/env/lib/python3.11/site-packages"
+}
+```
+
+Restart Luma after changing this file. `enabled: false` disables the path on restart. The main API environment does not import ONNX Runtime. The console shows activation, provisional tracks and measured model-compute time; this metric excludes speech capture, final transcription, model reply and voice playback. Similar voices, room acoustics, quiet participants or more than two voices can still yield an uncertain result. Test with your intended microphones before relying on meeting attribution.

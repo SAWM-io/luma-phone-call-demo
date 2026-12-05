@@ -1,4 +1,4 @@
-# Luma real-time architecture · version 15
+# Luma real-time architecture · version 16
 
 ## Data flow
 
@@ -140,3 +140,14 @@ Each declared guest owns a call-local canonical voice reference that remains fix
 Final routing reuses one full-utterance embedding future, waiting at most 750 ms after transcription. A timeout abstains; it never invokes a second owner-only scalar comparison. A strong guest match avoids repeatedly checking that same long guest sentence against the remote owner. Explicit owner-return verification and conflict handling remain in place. Late full-audio local matching can rename an unnamed shared transcript row to an existing named guest, with `verified=false`; it cannot authorize persistent memory or change the current caller.
 
 The model receives an explicit per-turn attribution state: verified owner, locally followed guest, declared name or unassigned. The browser distinguishes a declared name from “voix suivie dans cet appel” and shows whether a temporary guest reference is ready. Diagnostics retain numeric best/owner similarity and reference counts without names, vectors or audio. These references remain in RAM for one call and are cleared at hangup; persistent multi-person enrollment and overlapping-speaker diarization are not implemented.
+
+
+## Version 16: experimental two-speaker overlap
+
+When explicitly enabled, `Chevauchement` inspects original 16 kHz mono PCM before final ASR, embedding, native enrollment or personal routing. It uses pinned Pyannote seven-class powerset segmentation and a pinned clean Libri2Mix Conv-TasNet ONNX export in an isolated CPU worker. Powerset slots are not global speaker identities. Ten-second detector windows are fused on the original timeline; recordings longer than 12 seconds are refused without prefix truncation. No installation or external inference happens at server startup.
+
+Conv-TasNet output scale and polarity are restored jointly to the input mixture using float64 least squares. The worker rejects rank-deficient or highly correlated stems, weak sources, poor mixture reconstruction, nonfinite output and excessive restored peaks. These are validity checks, not a proof of transcript accuracy. This noncausal separator runs after an utterance; it is not a 100–300 ms causal streaming model.
+
+Detected overlap never reaches the ordinary enrollment or private-memory branch. Two usable stems are transcribed concurrently and compared to existing clean references without learning from the stems. Duplicate candidate matches are discarded. Their shared ledger entries have `source=separated_audio` and `verified=false`; owner-like matches remain provisional and do not open personal records. One shared-context reply follows. The browser renders two provisional rows and numeric processing diagnostics. Missing or unusable stems abstain. While this mode is enabled, WebSocket native prefetch, personal partial-recall prefetch and mixed speaker previews are disabled before any mixed sample can enter those paths.
+
+The local model installer is explicit, pins bytes/hashes and model cards, preserves attribution notices, uses atomic staging/private permissions and keeps a disk reserve. The runtime can reuse the existing pinned local voice environment. Models, private configuration, raw audio and journals are outside Git. Guest signatures remain call-local; meeting audio ingestion, continuous multi-window stream stitching, three simultaneous sources and persistent group enrollment remain separate capabilities.

@@ -124,6 +124,8 @@ class Call:
     owner_left: bool = False
     voice_tracking: dict = field(default_factory=dict)
     native_checks: dict = field(default_factory=dict)
+    overlap_state: dict = field(default_factory=dict)
+    overlap_inputs: dict = field(default_factory=dict)
     anchor_task: asyncio.Task | None = None
     owner_profile: str = ""
     fil: FilAppel = field(default_factory=FilAppel)
@@ -255,12 +257,15 @@ def useful_speech(data):
     return frames[kept].tobytes(), int(np.count_nonzero(mask))
 
 
-def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=None):
+def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=None, overlap=None):
     root = Path(state_dir or os.getenv("SAWM_APPEL_ETAT", DEFAULT_STATE))
     memory = memory if memory is not None else Memoire(root)
     model = model if model is not None else Modele()
     voice = voice if voice is not None else creer_voix()
     continuity = continuity if continuity is not None else ContinuiteVocale()
+    if overlap is None and os.getenv('LUMA_OVERLAP_ENABLED')=='1':
+        from chevauchement import Chevauchement
+        overlap=Chevauchement()
     research = Recherche()
     supervision = Supervision()
     trace = TraceAppel(root)
@@ -376,6 +381,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             warm_continuity.cancel()
             with suppress(asyncio.CancelledError): await warm_continuity
             await continuity.close()
+            if overlap is not None:await overlap.close()
             await voice.close()
             await research.close()
             trace.close()
@@ -438,7 +444,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     @app.get("/api/ligne")
     async def line():
-        return {"service":"sawm-appel-vocal-local","version":15}
+        return {"service":"sawm-appel-vocal-local","version":16}
 
     @app.get("/api/status")
     async def status():
@@ -449,6 +455,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 "can_forget":bool(b.get("can_forget") or b.get("enrolled")),
                 "voice_backend":b.get("voice_backend","remote"),
                 "voice_continuity_available":continuity.available(),
+                "overlap":overlap_status(),
                 "voix":voice.status() if hasattr(voice,'status') else {"ok":True,"provider":"kokoro","streaming":False},
                 "can_start":m["ok"] and b["ok"]}
 
@@ -456,6 +463,13 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         if not call or call.id != cid or call.phase == "termine":
             raise HTTPException(409, "Cet appel a pris fin.")
         return call
+
+    def overlap_status():
+        try:ready=bool(overlap is not None and overlap.available())
+        except Exception:ready=False
+        return {'enabled':overlap is not None,'available':ready,'beta':True,
+                'max_speakers':2,'max_seconds':12,'processing':'after_utterance',
+                'last_status':call.overlap_state.get('status') if call else None}
 
     def stop(c):
         if c:
@@ -472,6 +486,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             c.voice_prefetch.clear()
             for task in c.native_checks.values():task.cancel()
             c.native_checks.clear()
+            c.overlap_state.clear();c.overlap_inputs.clear()
             if c.resume_read: c.resume_read.cancel()
             if c.voice_check: c.voice_check.cancel()
             c.profile = ""
@@ -892,8 +907,176 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         follow=asyncio.create_task(bind())
         background_reads.add(follow);follow.add_done_callback(finished_read)
 
+    def overlap_neutral(c):
+        # Preserve trusted clean references, but never carry their authority or
+        # personal context into a mixed/separated utterance.
+        c.worlds.save(c.current);c.worlds.active=None
+        c.identity='guest';c.name=None;c.profile='';c.verified_turn=False
+        c.recognition='overlap';c.epoch+=1;c.guest_introduced=True
+        if c.resume_read:c.resume_read.cancel()
+        if c.voice_check:c.voice_check.cancel()
+        c.resume_read=None;c.voice_check=None;c.resume_due=False
+        c.recall_context=None;c.private_snapshot.clear();c.cache.clear()
+        c.read_subject='';c.recall_subject='';c.turns_since_recall=0
+        c.current.clear();c.sample.clear();c.voiced_frames=0;c.frozen=False
+        c.voice_prefetch.clear();c.latest_vector=None
+
+    async def overlap_dialogue(c,req,data):
+        """Inspect raw, time-preserving PCM before final ASR, embedding or native API."""
+        started=time.perf_counter();source_epoch=c.epoch
+        if len(data)>MAX_SAMPLE:
+            analysis={'status':'uncertain','reason':'too_long'}
+        elif not overlap_status()['available']:
+            analysis={'status':'unavailable','reason':'not_available'}
+        else:
+            try:
+                async with asyncio.timeout(9):analysis=await overlap.analyser(data,separate=True)
+                if not isinstance(analysis,dict):analysis={'status':'unavailable'}
+            except Exception:
+                analysis={'status':'unavailable','reason':'backend_error'}
+        active(c.id)
+        state=analysis.get('status')
+        if not isinstance(state,str) or state not in {'clean','overlap','uncertain','unavailable'}:state='unavailable'
+        diagnostic={'status':state,'beta':True,'track_count':0,'max_speakers':2,
+                    'processing':'after_utterance','duration_ms':round(len(data)/32)}
+        for key in ('overlap_ms','speech_ms','compute_ms'):
+            value=analysis.get(key)
+            if type(value) in (float,int) and np.isfinite(value) and value>=0:
+                diagnostic[key]=round(float(value),1)
+        elapsed(c,req.turn_id,'overlap_analysis_ms',started,epoch=source_epoch)
+        c.overlap_state=diagnostic
+        supervision.event('overlap.analysis',call_id=c.id,turn_id=req.turn_id,epoch=c.epoch,
+                          status=state,count=2 if state=='overlap' else 0)
+        if state=='clean':return None
+        digest=hashlib.sha256(data).hexdigest()
+        if not c.fil.bind_audio(req.turn_id,digest):
+            raise HTTPException(409,'Cet identifiant de parole est déjà utilisé.')
+        initial_pending=c.identity=='pending' and not c.owner_profile
+        overlap_neutral(c)
+        c.voice_tracking={'state':'overlap' if state=='overlap' else 'uncertain',
+            'candidate':None,'candidates':[],'provisional':True,'calibrated_probability':False,
+            'turn_id':req.turn_id,'at_ms':round(time.time()*1000),'assigned_speaker':None}
+        c.voice_takes[req.turn_id]={'digest':digest,'frozen':True,'eligible':False,
+                                  'unassigned_guest':False,'overlap':True}
+        while len(c.voice_takes)>40:c.voice_takes.pop(next(iter(c.voice_takes)))
+        rows=[];heard='';say='';ton='pose'
+        short_neutral=state=='uncertain' and len(data)<32000
+        if short_neutral:
+            # A brief pickup/answer cannot establish a speaker, but is still
+            # useful dialogue. Keep its words exclusively in the live thread.
+            c.recognition='uncertain';restore_pending=initial_pending
+            try:
+                begun=time.perf_counter()
+                try:
+                    async with asyncio.timeout(4):heard=await model.transcribe(data)
+                    heard=heard.strip() if isinstance(heard,str) else ''
+                except Exception:heard=''
+                active(c.id)
+                elapsed(c,req.turn_id,'overlap_transcription_ms',begun)
+                if heard:
+                    restore_pending=initial_pending and identite_declaree(heard,c.contact)['decision']!='autre'
+                    c.fil.user(req.turn_id,'unknown','Voix non attribuée',heard,
+                               verified=False,source='live_call')
+                    emit('transcript',text=heard,final=True)
+                    shared=CALL_CONTEXT.set(tuple(c.fil.context(exclude_turn=req.turn_id)))
+                    speaker=SPEAKER.set({'speaker_id':'unknown','verified_name':None,'declared_name':None,
+                        'recognition':'uncertain','attribution_tour':'unassigned','memory_scope':'call/shared',
+                        'presentation_deja_faite':True,'nom_deja_demande':False,
+                        'verification_vocale':c.voice_tracking,'contexte_partage_appel':list(c.worlds.topics)})
+                    c.phase='reponse';begun=time.perf_counter();emit('generation.start')
+                    try:
+                        response=await model.expression([],heard,[],False,name=None,guest=True,ton_precedent=c.last_tone)
+                        say,ton=response.texte,response.ton
+                    finally:
+                        CALL_CONTEXT.reset(shared);SPEAKER.reset(speaker)
+                        elapsed(c,req.turn_id,'llm_total_ms',begun)
+                    active(c.id)
+                else:say='Oui, je vous écoute.'
+            finally:
+                # Do not let an uncertain first Allô consume consent or prevent
+                # a subsequent clean take from enrolling a new profile.
+                if (restore_pending and call is c and c.phase!='termine' and
+                        c.identity=='guest' and not c.owner_profile and c.worlds.active is None):
+                    c.identity='pending'
+        tracks=analysis.get('tracks')
+        valid=(state=='overlap' and isinstance(tracks,(list,tuple)) and len(tracks)==2 and
+               all(isinstance(t,(bytes,bytearray)) and len(t)==len(data) and
+                   3200<=len(t)<=MAX_SAMPLE and len(t)%2==0 and any(t) for t in tracks))
+        if valid:
+            begun=time.perf_counter()
+            try:
+                async with asyncio.timeout(10):texts=await asyncio.gather(*(model.transcribe(bytes(t)) for t in tracks))
+                valid=all(isinstance(t,str) and t.strip() for t in texts)
+            except Exception:valid=False
+            active(c.id)
+            elapsed(c,req.turn_id,'overlap_transcription_ms',begun)
+        if valid:
+            begun=time.perf_counter()
+            vectors=[None,None]
+            if continuity.available():
+                try:
+                    async with asyncio.timeout(4):
+                        vectors=await asyncio.gather(*(continuity.embed(bytes(t)) for t in tracks))
+                except Exception:vectors=[None,None]
+            active(c.id)
+            elapsed(c,req.turn_id,'overlap_matching_ms',begun)
+            scored=[comparer(vector,c.owner_references or ([c.voice_anchor] if c.voice_anchor else []),c.worlds.guests.values()) for vector in vectors]
+            candidates=[score['candidate'] for score in scored]
+            for index,(text,scores) in enumerate(zip(texts,scored),1):
+                candidate=scores['candidate']
+                if candidate is not None and candidates.count(candidate)>1:candidate=None
+                world=c.worlds.guests.get(candidate)
+                label=c.contact if candidate=='owner' else world.name if world and world.name else 'Voix séparée '+str(index)
+                child='separated_'+hashlib.sha256((req.turn_id+':'+digest+':'+str(index)).encode()).hexdigest()[:30]
+                speaker='separated_track_'+str(index)+'_'+digest[:8]
+                row={'turn_id':child,'speaker_id':speaker,'name':label,'text':text.strip()[:4000],
+                     'recognition':'separated_audio','verified':False,'candidate_id':candidate,
+                     'parent_turn_id':req.turn_id,'start_ms':0,'end_ms':round(len(data)/32)}
+                rows.append(row)
+                c.fil.user(child,speaker,label,row['text'],verified=False,source='separated_audio')
+            diagnostic['track_count']=2
+            heard='\n'.join(row['name']+' (attribution provisoire) : '+row['text'] for row in rows)
+            emit('separated_transcripts',items=rows,overlap=diagnostic)
+            shared=CALL_CONTEXT.set(tuple(c.fil.context()))
+            speaker=SPEAKER.set({'speaker_id':'overlap','verified_name':None,'declared_name':None,
+                'recognition':'overlap','attribution_tour':'separated_audio','memory_scope':'call/shared',
+                'presentation_deja_faite':True,'interventions_simultanees':rows,
+                'verification_vocale':c.voice_tracking,'contexte_partage_appel':list(c.worlds.topics)})
+            c.phase='reponse';begun=time.perf_counter();emit('generation.start')
+            try:
+                response=await model.expression([],heard,[],False,name=None,guest=True,ton_precedent=c.last_tone)
+                say,ton=response.texte,response.ton
+            finally:
+                CALL_CONTEXT.reset(shared);SPEAKER.reset(speaker)
+                elapsed(c,req.turn_id,'llm_total_ms',begun)
+            active(c.id)
+        elif not short_neutral:
+            if state=='overlap':
+                diagnostic['status']='uncertain';diagnostic['reason']='separation_unusable'
+                say='Je n’ai pas pu distinguer clairement les deux interventions. Pouvez-vous reprendre chacun votre tour ?'
+            elif len(data)>MAX_SAMPLE:
+                diagnostic['reason']='too_long'
+                say='Cet extrait est trop long pour distinguer les voix de façon fiable. Reprenez chacun votre tour avec une phrase plus courte.'
+            elif len(data)<32000:
+                say='Je vous écoute, reprenez avec une phrase un peu plus complète.'
+            elif state=='unavailable':
+                say='La séparation des voix n’est pas disponible pour cet extrait. Pouvez-vous reprendre chacun votre tour ?'
+            else:
+                say='Je ne distingue pas assez clairement les voix sur cet extrait. Pouvez-vous reprendre chacun votre tour ?'
+        c.last_tone=ton
+        emit('speaker',identity=c.identity,name=None,speaker_id=None,state='uncertain',recognition=c.recognition)
+        return {'heard':heard,'say':say,'ton':ton,'identity':c.identity,'enrolled_now':False,'recall_ms':None,
+                'segment_id':None if req.turn_id in c.streamed_turns else c.fil.propose(req.turn_id,say),
+                'call_context':c.fil.snapshot(),'voice_tracking':c.voice_tracking,
+                'speaker_state':'uncertain','memory_write':'temporary','speaker_id':None,'speaker_name':None,
+                'recognition':c.recognition,'speaker_scope':'call/shared','overlap':dict(diagnostic),
+                'separated_transcripts':rows}
+
     async def dialogue(c, req):
         data = pcm(req.audio, 3200)
+        if overlap is not None:
+            gated=await overlap_dialogue(c,req,data)
+            if gated is not None:return gated
         stamp=time.perf_counter()
         clip,voiced=useful_speech(data)
         digest=hashlib.sha256(clip).hexdigest()
@@ -1219,6 +1402,11 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
     @app.post("/api/dialogue")
     async def talk(req: Turn):
         c = active(req.call_id)
+        if overlap is not None:
+            digest=hashlib.sha256(pcm(req.audio,3200)).hexdigest()
+            previous=c.overlap_inputs.setdefault(req.turn_id,digest)
+            if previous!=digest:raise HTTPException(409,'Cet identifiant de parole est déjà utilisé.')
+            while len(c.overlap_inputs)>64:c.overlap_inputs.pop(next(iter(c.overlap_inputs)))
         queued_at=time.perf_counter()
         if c.phase=="sonnerie":
             raise HTTPException(409,"Décrochez avant de parler.")
@@ -1425,6 +1613,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
     @app.get('/api/supervision')
     async def inspect():
         out=supervision.snapshot()
+        out['overlap']={**overlap_status(),'last_analysis':dict(call.overlap_state) if call else {}}
         out['trace']=trace.snapshot(call.id) if call else []
         out['trace_write_failures']=trace.write_failures
         out['call_context']=call.fil.snapshot() if call else {}
@@ -1476,8 +1665,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     elapsed(c,req.turn_id,'call_first_sentence_ms',started)
                     if generation_at:elapsed(c,req.turn_id,'llm_first_sentence_ms',generation_at)
             record(c,req.turn_id,kind,data)
-            if kind in ('sentence','speaker','transcript'):
-                queue.put_nowait({'type':kind,**data})
+            if kind in ('sentence','speaker','transcript','separated_transcripts'):
+                queue.put_nowait({'type':kind,**data,**({'turn_id':req.turn_id} if kind=='separated_transcripts' else {})})
         async def produce():
             token=EMIT.set(sink)
             try:
@@ -1525,7 +1714,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 await ws.send_json({'type':'transcript','text':text,'final':final})
                 supervision.event('stt.final' if final else 'stt.partial',call_id=c.id,turn_id=tid,epoch=c.epoch,text=text)
                 # Anticipation is held inside this profile and never reaches the model before voice verification.
-                if c.identity=='owner' and len(text.split())>=5 and not c.resume_read and time.monotonic()-last_prefetch>2:
+                if overlap is None and c.identity=='owner' and len(text.split())>=5 and not c.resume_read and time.monotonic()-last_prefetch>2:
                     last_prefetch=time.monotonic()
                     c.read_subject=simple(text);c.read_started=time.monotonic()
                     c.resume_read=asyncio.create_task(resume_context(c,c.profile,text,tid))
@@ -1541,7 +1730,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                         await helper.feed(msg['bytes'])
                         stream_audio.extend(msg['bytes'])
                         previous=c.observations.get(tid)
-                        if len(stream_audio)-last_local_scan>=16000 and (previous is None or previous.done()):
+                        if overlap is None and len(stream_audio)-last_local_scan>=16000 and (previous is None or previous.done()):
                             last_local_scan=len(stream_audio)
                             local_clip,local_frames=useful_speech(bytes(stream_audio[-64000:]))
                             if local_frames>=35:
@@ -1563,7 +1752,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                                     return vector
                                 c.observations[tid]=asyncio.create_task(scan(local_clip))
                                 background_reads.add(c.observations[tid]);c.observations[tid].add_done_callback(finished_read)
-                        if (c.reprise and tid not in c.voice_prefetch and
+                        if (overlap is None and c.reprise and tid not in c.voice_prefetch and
                                 len(stream_audio)-last_voice_scan>=16000):
                             last_voice_scan=len(stream_audio)
                             sample,frames=useful_speech(bytes(stream_audio[-MAX_SAMPLE:]))

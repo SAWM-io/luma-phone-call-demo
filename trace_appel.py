@@ -25,6 +25,7 @@ speaker speaker.preview speaker.scores speaker.changed speaker.verified
 speaker.native_receipt speaker.prefetch speaker.conflict speaker.assigned
 speaker.pending speaker.error speaker.native_error
 speaker.relabel speaker.relabelled speaker.reference
+overlap.analysis overlap.gated
 memory.query memory.result memory.error memory.prefetch memory.confirmed
 memory.started memory.done memory.wait memory.cache memory.reuse memory.route
 memory.timeout memory.cancelled context.append context.snapshot context.build
@@ -47,12 +48,14 @@ llm_first_sentence_ms tts_first_chunk_ms first_sound_ms barge_in_ms
 speech_end_to_first_sound_ms server_response_ms context_build_ms call_context_ms
 shared_context_ms queue_wait_ms tools_wait_ms turn_total_ms
 tts_server_first_chunk_ms call_first_sentence_ms
+overlap_analysis_ms overlap_transcription_ms overlap_matching_ms
 """.split())
 
 STATUS = frozenset("""
 ok pending timeout cancelled error ready unavailable hit miss stale completed
 skipped started partial done accepted confirmed failed fresh cached live unknown
 uncertain match different known rejected verified abstain guest owner none reused
+clean overlap
 """.split())
 METHODS = frozenset("""
 basira local_owner temporary_speaker local native wespeaker shared_call

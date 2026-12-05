@@ -6,6 +6,13 @@ from contexte_appel import FilAppel
 
 
 class SharedCall(unittest.TestCase):
+    def test_separated_audio_cannot_claim_verified_identity(self):
+        thread=FilAppel()
+        self.assertTrue(thread.user('split','separated_track_1','Camille','Une piste provisoire.',True,source='separated_audio'))
+        row=thread.context()[0]
+        self.assertFalse(row['verified']);self.assertEqual(row['source'],'separated_audio')
+        self.assertFalse(thread.user('bad','owner','Camille','Une source inconnue.',True,source='invented_authority'))
+
     def test_guest_and_returning_owner_share_attributed_live_inputs(self):
         thread = FilAppel()
         thread.user('1', 'owner', 'Camille', 'Nous vérifions le renouvellement du forfait.', True)
