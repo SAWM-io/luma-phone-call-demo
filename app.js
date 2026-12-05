@@ -43,9 +43,35 @@ function clearJournal(){el('transcript').replaceChildren();messages=0;el('count'
 function note(who,text){
   if(typeof text!=='string'||!text.trim())return;
   const row=document.createElement('li'),name=document.createElement('b');name.textContent=who;
+  if(who==='Luma')row.dataset.delivery='pending';
   if(who==='Vous')row.className='user';row.append(name,document.createTextNode(text));el('transcript').append(row);
   el('empty').hidden=true;messages++;el('count').textContent=messages+' '+(messages>1?'messages':'message');
   el('transcript').scrollTop=el('transcript').scrollHeight;
+  return row;
+}
+function labelSpeaker(row,name,verified=false){
+  if(!row)return;
+  row.className='user';row.querySelector('b').textContent=name?(name+(verified?' · voix reconnue':' · nom déclaré')):'Interlocuteur non attribué';
+}
+function hideUnplayedReplies(){
+  for(const row of el('transcript').children){
+    if(row.querySelector('b')?.textContent!=='Luma'||row.dataset.delivery==='played'||row.dataset.delivery==='redacted')continue;
+    const name=row.querySelector('b');row.replaceChildren(name,document.createTextNode('Réponse interrompue avant sa lecture complète.'));
+    row.dataset.delivery='redacted';row.title='Cette réponse non lue ne fait pas partie du fil partagé.';
+  }
+}
+function heardSegment(segmentId,id,clip,ctl,row){
+  if(!clip)return;
+  if(row){row.dataset.delivery='pending';row.title='Lecture en cours ou en attente.';}
+  void clip.finished.then(async played=>{
+    if(!played||ctl.signal.aborted){if(row){row.dataset.delivery='interrupted';row.title='Lecture interrompue ; la phrase complète n’est pas ajoutée au fil partagé.';}return;}
+    if(row){row.dataset.delivery='played';row.title='Phrase lue.';}
+    if(!segmentId)return;
+    for(let attempt=0;attempt<2&&call===id;attempt++){
+      try{await request('delivered',{call_id:id,segment_id:segmentId});return;}
+      catch(e){if(e.http&&e.http<500)return;}
+    }
+  });
 }
 function updateClock(){const sec=liveSince?Math.max(0,Math.floor((Date.now()-liveSince)/1000)):0; el('clock').textContent=String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');}
 setInterval(updateClock,1000);
@@ -214,13 +240,14 @@ function queueVoice(s,buffer,earliest){
   source.buffer=buffer;s.sources.add(source);s.source=source;
   if(s.waiting){if(!s.level){s.level=audioCtx.createGain();s.level.connect(outputBus);}source.connect(s.level);}
   else source.connect(outputBus);
+  const when=Math.max(audioCtx.currentTime,earliest),end=when+buffer.duration;
   const finished=new Promise(resolve=>{
-    source.onended=()=>{s.sources.delete(source);source.disconnect();resolve();};
+    source.onended=()=>{s.sources.delete(source);source.disconnect();resolve(!s.ctl.signal.aborted&&audioCtx.currentTime+.008>=end);};
   });
-  const when=Math.max(audioCtx.currentTime,earliest);source.start(when);
-  return {end:when+buffer.duration,finished};
+  source.start(when);
+  return {end,finished};
 }
-async function say(text,stamp,version,ton='chaleureux',isWait=false){
+async function say(text,stamp,version,ton='chaleureux',isWait=false,segmentId=null,row=null){
   if(!text||!current(stamp,version))return;
   stopSpeech();
   const s={ctl:new AbortController(),source:null,sources:new Set(),finish:null,level:null,waiting:isWait};speaker=s;
@@ -236,6 +263,7 @@ async function say(text,stamp,version,ton='chaleureux',isWait=false){
       if(!live())return;
       clip=await playVoice(part,s,clip?.end||0,live)||clip;
     }
+    heardSegment(segmentId,call,clip,s.ctl,row);
     if(isWait&&clip){heardWaits.push(text.toLocaleLowerCase('fr'));if(heardWaits.length>2)heardWaits.shift();}
   }catch{
     if(live()&&!isWait)note('Ligne',clip?'La fin de la réponse n’a pas pu être lue.':'La lecture audio a échoué. La réponse est affichée.');
@@ -246,9 +274,9 @@ async function say(text,stamp,version,ton='chaleureux',isWait=false){
     s.finish();s.level?.disconnect();if(speaker===s)speaker=null;
   }
 }
-async function speakLine(text,stamp,version,ton='chaleureux'){
+async function speakLine(text,stamp,version,ton='chaleureux',segmentId=null){
   if(!text||!current(stamp,version))return;
-  paint('speaking','Vous pouvez prendre la parole.');note('Luma',text);await say(text,stamp,version,ton);
+  paint('speaking','Vous pouvez prendre la parole.');const row=note('Luma',text);await say(text,stamp,version,ton,false,segmentId,row);
 }
 function releaseMic(){
   if(take?.ducked)setDuck(take,false);
@@ -590,6 +618,19 @@ async function supervision(){
       li.textContent=(voice.active?'● ':'○ ')+(voice.declared_name||'Voix non nommée')+' · '+(voice.persistent?'profil Basira inscrit':'contexte temporaire de cet appel');
       worlds.append(li);}
     const tracking=r.voice_tracking||{},matches=el('voice-matches');matches.replaceChildren();
+    const timeLabel=name=>Number.isFinite(r.metrics?.[name]?.p50)?Math.round(r.metrics[name].p50)+' ms':'—';
+    el('metric-memory-wait').textContent=timeLabel('memory_wait_ms')+' / '+timeLabel('memory_backend_ms');
+    el('metric-sentence').textContent=timeLabel('llm_first_sentence_ms');
+    el('metric-context').textContent=(r.call_context?.user_events||0)+' paroles · '+(r.call_context?.played_events||0)+' réponses lues';
+    const trace=el('call-trace');trace.replaceChildren();
+    for(const ev of (r.trace||[]).slice(-24).reverse()){
+      const li=document.createElement('li'),at=document.createElement('time'),stage=document.createElement('strong'),detail=document.createElement('span');
+      at.textContent=new Date(ev.at_ms).toLocaleTimeString('fr-FR');stage.textContent=ev.stage||ev.type;
+      detail.textContent=[Number.isFinite(ev.ms)?Math.round(ev.ms)+' ms':'',ev.speaker_id||'',ev.reason||ev.status||ev.decision||'',ev.cache_hit===true?'cache disponible':''].filter(Boolean).join(' · ');
+      li.append(at,stage,detail);trace.append(li);
+    }
+    const download=el('trace-download');download.hidden=!r.call?.id;
+    if(r.call?.id){download.href='/api/trace?call_id='+encodeURIComponent(r.call.id);download.download='luma-call-trace.json';}
     const named=id=>voices.find(v=>v.speaker_id===id)?.declared_name||(id==='owner'?contactName||'Profil Basira':'Voix non nommée');
     const summary=tracking.candidate?'Voix la plus proche : '+named(tracking.candidate):tracking.at_ms?'Attribution incertaine':'Aucune parole à comparer.';
     el('voice-match-state').textContent=summary+(tracking.provisional?' · analyse en direct, provisoire':'')+(tracking.native_pending?' · comparaison Basira en cours':'');
@@ -646,11 +687,11 @@ async function finishClip(){
     }catch{}finally{polling=false;}
   };
   const timer=setInterval(poll,100),timeout=setTimeout(()=>job.ctl.abort(),90000);waiting.add(job.ctl);
-  let heardLogged=null;
+  let heardLogged=null,heardRow=null;
   try{
     let received=null,chain=Promise.resolve(),clip=null,ss=null,spoken=false,audioStarted=false;
     function sentence(row){
-      said=true;clearInterval(timer);spoken=true;note('Luma',row.text);
+      said=true;clearInterval(timer);spoken=true;const caption=note('Luma',row.text);
       // Synthesize the next sentence while the previous sentence is playing.
       const begun=performance.now();
       const prepared=prepareVoice(row.text,row.ton,job.ctl.signal);
@@ -671,6 +712,7 @@ async function finishClip(){
               sendMetric('tts_first_chunk_ms',performance.now()-begun+delay);
             }
           })||clip;
+          heardSegment(row.segment_id,id,clip,ss.ctl,caption);
         }catch(e){if(e.name!=='AbortError'&&current(stamp,version))note('Ligne','La lecture audio a été interrompue ; la réponse reste affichée.');}
       });
     }
@@ -687,11 +729,14 @@ async function finishClip(){
         if(!current(stamp,version))continue;
         if(row.type==='sentence')sentence(row);
         if(row.type==='speaker'){
-          if(row.identity==='guest'&&identity==='owner'){clearJournal();if(heardLogged)note('Vous',heardLogged);el('last-recall').textContent='Aucun';}
+          const nextSpeaker=row.speaker_id||row.identity||'';
+          if(currentSpeakerKey&&nextSpeaker!==currentSpeakerKey)hideUnplayedReplies();
+          if(row.identity==='guest'&&identity==='owner')el('last-recall').textContent='Aucun';
           currentSpeakerName=row.name||'';currentSpeakerKey=row.speaker_id||row.identity||'';
           identity=['owner','guest'].includes(row.identity)?row.identity:'pending';paintIdentity();
+          labelSpeaker(heardRow,currentSpeakerName,identity==='owner');
         }
-        if(row.type==='transcript'&&row.final){el('partial').textContent='';note('Vous',row.text);heardLogged=row.text;}
+        if(row.type==='transcript'&&row.final){el('partial').textContent='';heardRow=note('Vous',row.text);heardLogged=row.text;}
         if(row.type==='result')received=row;
         if(row.type==='error'){const e=new Error(row.detail);e.code=row.code;throw e;}
       }
@@ -706,14 +751,17 @@ async function finishClip(){
     work=null;clearInterval(timer);await finishWaitingVoice();
     if(!current(stamp,version))return;
     if(identity==='owner'&&r.identity!=='owner'){
-      clearJournal();el('last-recall').textContent='Aucun';
+      el('last-recall').textContent='Aucun';
     }
-    currentSpeakerName=r.speaker_name||currentSpeakerName;currentSpeakerKey=r.speaker_id||currentSpeakerKey;
+    const nextSpeaker=r.speaker_id||r.identity||currentSpeakerKey;
+    if(currentSpeakerKey&&nextSpeaker!==currentSpeakerKey)hideUnplayedReplies();
+    currentSpeakerName=r.speaker_name||currentSpeakerName;currentSpeakerKey=nextSpeaker;
     identity=r.speaker_state==='uncertain'?'pending':['owner','guest'].includes(r.identity)?r.identity:'pending';paintIdentity();
+    labelSpeaker(heardRow,r.speaker_name,identity==='owner');
     if(r.enrolled_now===true){el('identity').textContent='Enregistrée chez Basira';if(info)info.migration=false;privacyCopy(false);}
     if(identity==='owner'&&Number.isFinite(r.recall_ms))el('last-recall').textContent=Math.round(r.recall_ms)+' ms';
-    if(typeof r.heard==='string'&&heardLogged!==r.heard)note('Vous',r.heard);
-    if(typeof r.say==='string'&&!r.stream_spoken)await speakLine(r.say,stamp,version,r.ton);
+    if(typeof r.heard==='string'&&heardLogged!==r.heard)labelSpeaker(note('Vous',r.heard),r.speaker_name,identity==='owner');
+    if(typeof r.say==='string'&&!r.stream_spoken)await speakLine(r.say,stamp,version,r.ton,r.segment_id);
     el('partial').textContent='';
     if(current(stamp,version))listen(stamp);
   }catch(e){
@@ -775,7 +823,7 @@ async function deliverGreeting(){
   const {stamp,r}=queuedGreeting;queuedGreeting=null;
   if(!active(stamp)||!answerReady||take?.confirmed)return;
   const version=generation;
-  if(typeof r.say==='string'&&r.say.trim())await speakLine(r.say,stamp,version,r.ton);
+  if(typeof r.say==='string'&&r.say.trim())await speakLine(r.say,stamp,version,r.ton,r.segment_id);
   else if(resume&&!work){
     const hello=async()=>{
       if(!current(stamp,version)||take?.confirmed||work||!['listening','muted'].includes(state))return;

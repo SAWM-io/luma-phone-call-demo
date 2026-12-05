@@ -107,7 +107,9 @@ class Handoff(unittest.TestCase):
     if not d['voice_tracking'].get('native_pending'):break
     time.sleep(.005)
    r=self.turn('Je reprends le fil.',1000,ms=1400)
-   self.assertEqual(r['identity'],'owner');self.assertTrue(self.model.sent[-1][2])
+   self.assertEqual(r['identity'],'owner');self.assertEqual(self.model.speakers[-1]['memory_scope'],'person/private')
+   self.turn('Tu te souviens de mon ancien budget ?',1000)
+   self.assertTrue(self.model.sent[-1][2])
 
  def test_scores_are_exposed_without_raw_voice_vectors(self):
   self.known();self.turn('Je suis ChatGPT.',2000);r=self.turn('Je reprends.',1000)
@@ -145,7 +147,7 @@ class Handoff(unittest.TestCase):
  def test_named_handoff_continues_instead_of_repeating_the_introduction(self):
   self.known();self.turn('Je veux présenter quelqu’un pour la date de renouvellement.',1000)
   first=self.turn('Je m’appelle Tad GPT, je prends le relais.',2000)
-  self.assertIn('Bonjour',first['say']);key=first['speaker_id']
+  self.assertEqual(first['identity'],'guest');self.assertEqual(first['speaker_name'],'Tad GPT');key=first['speaker_id']
   for words in ['On parlait de la date de renouvellement.',
                 'Je suis Chat GPT, je remplace Camille pour continuer l’échange.',
                 'Bonjour, oui je vous écoute.', 'Je prends le relais pour la conversation.']:

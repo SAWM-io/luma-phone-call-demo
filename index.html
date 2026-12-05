@@ -100,6 +100,9 @@
         <div><dt>Fin de parole → première réponse audible</dt><dd id="metric-first">Aucune mesure</dd></div>
         <div><dt>Interruption détectée → arrêt audio*</dt><dd id="metric-stop">Aucune mesure</dd></div>
         <div><dt>Lecture Basira</dt><dd id="metric-recall">Aucune mesure</dd></div>
+        <div><dt>Attente de la mémoire / travail en arrière-plan</dt><dd id="metric-memory-wait">Aucune mesure</dd></div>
+        <div><dt>Première phrase utilisable du modèle</dt><dd id="metric-sentence">Aucune mesure</dd></div>
+        <div><dt>Fil commun de cet appel</dt><dd id="metric-context">Aucune parole partagée</dd></div>
         <div><dt>Tokens réellement retournés</dt><dd id="metric-tokens">0</dd></div>
         <div><dt>Écritures durables</dt><dd id="metric-writes">Aucune</dd></div>
       </dl>
@@ -107,6 +110,9 @@
       <div class="speaker-scopes"><p class="mono">Interlocuteurs et périmètres</p><ul id="speaker-worlds"><li>Aucun interlocuteur actif.</li></ul></div>
       <div class="speaker-scopes"><p class="mono">Comparaison des voix en direct</p><p id="voice-match-state" role="status">Aucune parole à comparer.</p><ul id="voice-matches"></ul><p class="supervisor-intro">Indice de ressemblance = similarité cosinus × 100. Ce pourcentage n’est pas une probabilité d’identité. Les analyses en cours restent provisoires ; une ressemblance ambiguë n’ouvre aucun dossier privé.</p></div>
       <ol id="events" class="events" aria-label="Événements réels du moteur vocal"></ol>
+      <div class="panel-head"><h3>Chronologie des traitements</h3><a id="trace-download" class="text-btn" hidden>Télécharger les logs de cet appel</a></div>
+      <p class="supervisor-intro">Détection, contexte, rappel et génération restent visibles entre les changements de voix. Les logs contiennent des durées et des états ; aucune parole, souvenir, clé ou donnée audio.</p>
+      <ol id="call-trace" class="events" aria-label="Logs techniques de cet appel"></ol>
     </section>
   </main>
 </body>

@@ -10,6 +10,8 @@ Version 11 fixes repeated guest introductions after a handoff. Final speaker rou
 
 Version 12 adds visible live voice comparisons against the owner and each temporary guest, with a separation margin and an explicit uncertain state. “C’est OK” no longer creates a person named “Ok”. A real departure and verified return clears a stale declaration conflict. Late native confirmations can improve future local references without assigning old audio to the current speaker. Interrupted and mismatched samples cannot authorize another turn. Similarity percentages are indices, not calibrated identity probabilities.
 
+Version 13 keeps one attributed live call thread across speaker changes. Each caller can continue what another participant just said, while personal Basira recall and durable writes remain tied to the verified owner. Shared assistant speech enters the thread only after a complete browser playback acknowledgement; cancelled replies are excluded and unplayed captions are redacted on handoff. Current-call follow-ups can proceed while owner recall runs in the background. The console retains call-wide stage timings and offers metadata-only log export.
+
 ## What runs continuously
 
 The microphone remains active while Luma speaks. An AudioWorklet applies adaptive speech detection and an echo-reference filter. PCM is sent over a local WebSocket to Apple SpeechAnalyzer, which emits partial transcripts. DeepSeek Flash streams its JSON response; only the spoken-text field reaches synthesis. Kokoro generates sentences ahead of playback, and the browser schedules them on the same AudioContext timeline. Interruption stops queued audio and cancels the obsolete generation and synthesis tasks.

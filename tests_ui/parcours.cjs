@@ -319,8 +319,8 @@ async function main(){
     await voice(.4);await until(()=>turns.length===6,'changement de correspondant dans le même appel');await state('listening');
     assert.equal(await page.locator('#call-identity').innerText(),'Autre voix · contexte séparé de cet appel.');result.indicateur_identite_par_appel=true;
     const guestText=await page.locator('#transcript').innerText();
-    assert.ok(guestText.includes('Que recherchez-vous')&&!guestText.includes('bureau')&&!guestText.includes('enregistré'));
-    assert.equal(await page.locator('#last-recall').textContent(),'Aucun');result.owner_vers_guest_ecran_et_delai_effaces=true;
+    assert.ok(guestText.includes('Que recherchez-vous')&&guestText.includes('bureau')&&guestText.includes('enregistré'));
+    assert.equal(await page.locator('#last-recall').textContent(),'Aucun');result.fil_partage_conserve_au_changement_de_voix=true;
     await click('#cut');await state('callback');await state('ringing');assert.equal(await page.locator('#consent-row').isVisible(),false);
     await click('#main-action');await state('listening');await voice(.24);await until(()=>turns.length===7,'allô immédiat');await state('listening');
     const journal=await page.locator('#transcript').innerText();assert.ok(journal.includes('Que recherchez-vous')&&!journal.includes('bureau')&&!journal.includes('enregistré'));
