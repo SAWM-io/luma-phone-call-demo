@@ -8,6 +8,8 @@ Version 10 adds Cartesia Sonic 3.6 live speech with a configurable voice. PCM au
 
 Version 11 fixes repeated guest introductions after a handoff. Final speaker routing uses the complete utterance rather than an earlier rolling preview. The guest's declared name, including “Chat GPT”, and temporary conversation are retained when the voice matches; uncertain observations continue politely without restarting the name question. The owner’s private memories remain scoped to verified owner speech. Guest voice references and conversations stay in RAM for this call and are cleared at hangup, without silently creating persistent Basira profiles.
 
+Version 12 adds visible live voice comparisons against the owner and each temporary guest, with a separation margin and an explicit uncertain state. “C’est OK” no longer creates a person named “Ok”. A real departure and verified return clears a stale declaration conflict. Late native confirmations can improve future local references without assigning old audio to the current speaker. Interrupted and mismatched samples cannot authorize another turn. Similarity percentages are indices, not calibrated identity probabilities.
+
 ## What runs continuously
 
 The microphone remains active while Luma speaks. An AudioWorklet applies adaptive speech detection and an echo-reference filter. PCM is sent over a local WebSocket to Apple SpeechAnalyzer, which emits partial transcripts. DeepSeek Flash streams its JSON response; only the spoken-text field reaches synthesis. Kokoro generates sentences ahead of playback, and the browser schedules them on the same AudioContext timeline. Interruption stops queued audio and cancels the obsolete generation and synthesis tasks.

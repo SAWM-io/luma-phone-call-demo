@@ -1,5 +1,5 @@
 """Owner → declared guest → owner → same guest, with distinct synthetic voice vectors."""
-import asyncio,base64,json,tempfile,unittest
+import asyncio,base64,json,tempfile,unittest,os,threading,time
 from unittest.mock import patch
 from pathlib import Path
 from fastapi.testclient import TestClient
@@ -75,6 +75,72 @@ class Handoff(unittest.TestCase):
   self.assertEqual(self.turn('Quel est le budget ?',1000)['identity'],'guest')
   self.assertFalse(self.model.sent[-1][2])
   self.assertEqual(self.turn('Je suis Camille.',1000)['identity'],'owner')
+
+ def test_ok_is_not_a_name_and_does_not_close_the_owner_profile(self):
+  self.known()
+  r=self.turn("Non j’ai pas la date sur moi, mais c’est OK normalement t’as bien trouvé les deux fils.")
+  self.assertEqual(r['identity'],'owner');self.assertEqual(r['speaker_name'],'Camille')
+  self.assertTrue(self.model.sent[-1][2])
+
+ def test_owner_alias_conflict_is_cleared_after_a_real_departure_and_return(self):
+  self.known();self.turn('Je suis Alice.',1000)
+  self.assertEqual(self.turn('Je continue.',1000)['identity'],'guest')
+  self.turn('Je suis TGPT, je prends le relais.',2000)
+  r=self.turn('Ouais, je suis là, je reprends le fil de mon dossier.',1000)
+  self.assertEqual(r['identity'],'owner')
+  self.assertEqual(r['voice_tracking']['candidate'],'owner')
+  self.assertTrue(self.model.sent[-1][2])
+
+ def test_late_native_receipt_restores_owner_on_the_next_short_turn(self):
+  self.turn('Je suis ChatGPT.',2000)
+  release=threading.Event();original=self.mem.identify
+  async def delayed(pcm):
+   if pcm[:2]==b'\xe8\x03':
+    while not release.is_set():await asyncio.sleep(.005)
+   return await original(pcm)
+  with patch.object(self.mem,'identify',side_effect=delayed),patch.dict(os.environ,{'LUMA_VOICE_DEADLINE':'.03'}):
+   r=self.turn('Je reprends le dossier dont nous parlions ensemble.',1000,ms=3600)
+   self.assertNotEqual(r['identity'],'owner');self.assertFalse(self.model.sent[-1][2])
+   release.set()
+   for _ in range(100):
+    d=self.client.get('/api/supervision').json()
+    if not d['voice_tracking'].get('native_pending'):break
+    time.sleep(.005)
+   r=self.turn('Je reprends le fil.',1000,ms=1400)
+   self.assertEqual(r['identity'],'owner');self.assertTrue(self.model.sent[-1][2])
+
+ def test_scores_are_exposed_without_raw_voice_vectors(self):
+  self.known();self.turn('Je suis ChatGPT.',2000);r=self.turn('Je reprends.',1000)
+  scores=r['voice_tracking'];self.assertEqual(scores['candidate'],'owner')
+  self.assertFalse(scores['calibrated_probability'])
+  self.assertEqual({v['speaker_id'] for v in scores['candidates']},{'owner',next(k for k in (x['speaker_id'] for x in scores['candidates']) if k!='owner')})
+  self.assertNotIn('anchor',json.dumps(scores));self.assertNotIn('vector',json.dumps(scores))
+
+ def test_a_prefetch_from_other_audio_cannot_identify_the_final_turn(self):
+  import struct
+  self.known();model=self.model
+  class LiveSTT:
+   def __init__(self,callback):pass
+   async def start(self):pass
+   async def feed(self,data):await asyncio.sleep(.005)
+   async def finish(self):return model.words
+   async def close(self):pass
+  self.i+=1;tid=str(self.i);model.words='Je reprends la conversation.'
+  owner=struct.pack('<h',1000)*(3600*16)
+  with patch('serveur.TranscriptionFlux',LiveSTT):
+   with self.client.websocket_connect('ws://127.0.0.1:8791/api/audio',headers={'Origin':'http://127.0.0.1:8791'}) as ws:
+    ws.send_json({'call_id':self.cid,'turn_id':tid})
+    for pos in range(0,len(owner),16000):ws.send_bytes(owner[pos:pos+16000])
+    ws.send_json({'type':'end'})
+    try:ws.receive_json()
+    except Exception:pass
+   # Same turn ID, different final audio: the old positive owner receipt is invalid for it.
+   guest=struct.pack('<h',2000)*(3600*16)
+   r=self.post('dialogue',call_id=self.cid,turn_id=tid,audio=base64.b64encode(guest).decode()).json()
+  self.assertEqual(r['identity'],'guest');self.assertEqual(r['memory_write'],'temporary')
+  self.assertNotIn('contrainte privée',r['say'])
+  self.turn('Je continue cet échange.',2000)
+  self.assertFalse(self.model.sent[-1][2])
 
  def test_named_handoff_continues_instead_of_repeating_the_introduction(self):
   self.known();self.turn('Je veux présenter quelqu’un pour la date de renouvellement.',1000)

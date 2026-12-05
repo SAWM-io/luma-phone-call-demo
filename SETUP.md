@@ -121,7 +121,7 @@ These are time budgets, not latency promises. The first sentence can play before
 
 ## Upgrade and rollback
 
-Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The launcher recognizes versions 1–10, verifies that the listening process belongs to this exact app and owner, and replaces it with version 11. It preserves the owner profile and private journal. It does not touch the production Basira service. Do not start a second copy against the same profile to perform benchmarks.
+Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The launcher recognizes versions 1–11, verifies that the listening process belongs to this exact app and owner, and replaces it with version 12. It preserves the owner profile and private journal. It does not touch the production Basira service. Do not start a second copy against the same profile to perform benchmarks.
 
 Before upgrading an existing deployment, back up the private state with SQLite's backup API and copy the voice profile JSON into a private directory. Keep credentials and backups outside Git. To roll back, stop the local launcher-owned process and run the previous code with its compatible state backup. Do not delete the live Basira voiceprint as a rollback step.
 

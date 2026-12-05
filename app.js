@@ -589,6 +589,16 @@ async function supervision(){
     for(const voice of voices){const li=document.createElement('li');
       li.textContent=(voice.active?'● ':'○ ')+(voice.declared_name||'Voix non nommée')+' · '+(voice.persistent?'profil Basira inscrit':'contexte temporaire de cet appel');
       worlds.append(li);}
+    const tracking=r.voice_tracking||{},matches=el('voice-matches');matches.replaceChildren();
+    const named=id=>voices.find(v=>v.speaker_id===id)?.declared_name||(id==='owner'?contactName||'Profil Basira':'Voix non nommée');
+    const summary=tracking.candidate?'Voix la plus proche : '+named(tracking.candidate):tracking.at_ms?'Attribution incertaine':'Aucune parole à comparer.';
+    el('voice-match-state').textContent=summary+(tracking.provisional?' · analyse en direct, provisoire':'')+(tracking.native_pending?' · comparaison Basira en cours':'');
+    for(const row of tracking.candidates||[]){
+      const li=document.createElement('li'),bar=document.createElement('progress'),label=document.createElement('span');
+      const score=Math.max(0,Math.min(100,row.score*100));bar.max=100;bar.value=score;
+      label.textContent=named(row.speaker_id)+' · '+score.toFixed(1)+' %'+(row.identity_conflict?' · identité déclarée en conflit':'');
+      bar.setAttribute('aria-label',label.textContent);li.append(label,bar);matches.append(li);
+    }
     const list=el('events');list.replaceChildren();
     for(const ev of (r.events||[]).slice(-35).reverse()){
       const li=document.createElement('li');

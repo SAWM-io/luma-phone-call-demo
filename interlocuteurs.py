@@ -14,6 +14,7 @@ class Monde:
     voiced:int=0
     checked_bytes:int=0
     claimed_other:bool=False
+    owner_reference:bool=False
 
 class MondesAppel:
     def __init__(self):

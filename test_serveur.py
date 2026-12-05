@@ -219,11 +219,13 @@ class Telephone(unittest.TestCase):
             for thread in (first,second):
                 if thread.ident is not None:
                     thread.join(3)
-        self.assertEqual(len(self.mem.compares),1)
+        # Without a local voice anchor the interrupted sample cannot authorize
+        # the following utterance. Each completed turn needs its own native check.
+        self.assertEqual(len(self.mem.compares),1 if end_call else 2)
         self.assertFalse(self.mem.adds)
         return answers[1]
 
-    def test_comparaison_unique_pendant_transcription_suivante(self):
+    def test_comparaisons_isolees_apres_interruption_sans_ancre_locale(self):
         r=self.overlap_voice("Oui, je vous écoute.")
         self.assertEqual(r.json()["identity"],"owner")
         self.assertEqual(len(self.mem.reads),1)

@@ -1,4 +1,4 @@
-# Luma real-time architecture · version 11
+# Luma real-time architecture · version 12
 
 ## Data flow
 
@@ -110,3 +110,10 @@ The one-owner Basira verification, temporary guest worlds and memory-scope bound
 Rolling speaker previews are provisional and may cover only a phonetic fragment. The finalized turn now computes its own embedding from the complete useful speech, alongside final transcription. Existing confidence thresholds and guest-world separation remain unchanged. A weak/unmatched sample does not inherit another guest's temporary history.
 
 A call-level introduction flag prevents uncertain world changes from replaying the scripted owner/guest greeting. A name question is armed only when actually asked, and a matched guest keeps the declared name. “Chat GPT” is parsed as one declared label, never as proof of owner identity. Model context distinguishes a temporary guest from a genuinely new introduction and directs the agent to continue the current subject after a handoff. Shared renewal context is only a generic topic label; private account details and historical owner evidence remain excluded.
+## Version 12: scored speaker tracking and native receipt lineage
+
+Every rolling observation compares the current audio against all within-call references through `suivi_voix.py`, independently of transcription and generation. Previews run at most once per 500 ms of incoming audio when the worker is available. The final utterance still receives its own full-speech comparison. A local assignment requires a cosine score of at least 0.70 and a separation margin of at least 0.06; ambiguous observations abstain. The UI displays clamped 0–100 similarity indices, candidate scores, provisional status and pending native checks. These are not calibrated probabilities or liveness/authentication claims.
+
+The original owner reference is retained alongside up to three additional native-verified references. Native comparisons are bound to profile, turn and an exact audio digest, with at most two pending checks. A late successful native receipt can add a reference only while the same call/profile remains valid; it never exposes memories to the current speaker by itself. A temporary owner alias can be marked only from exact audio that received a native confirmation. Alias histories are never merged into the owner's journal. Name conflicts remain closed for uninterrupted same-voice roleplay, but a confidently different intervening voice permits a verified owner return. Common acknowledgements such as “OK” cannot establish a declared identity.
+
+Interrupting a pending comparison discards its routing task and frozen sample. Its native receipt may still improve later references, while the next utterance needs its own evidence. A streaming prefetch with a different audio digest cannot authorize final audio. All references, native-task associations and speaker histories are cleared at hangup or forgetting; none are persisted as new guest profiles.

@@ -33,6 +33,7 @@ from recherche import Recherche
 from audio_flux import TranscriptionFlux
 from continuite_vocale import ContinuiteVocale
 from interlocuteurs import MondesAppel
+from suivi_voix import comparer, resemblance
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_STATE = Path.home() / "Library/Application Support/SAWM/Appel local"
@@ -113,6 +114,10 @@ class Call:
     voice_score: float | None = None
     voice_prefetch: dict = field(default_factory=dict)
     voice_anchor: tuple | None = None
+    owner_references: list = field(default_factory=list)
+    owner_left: bool = False
+    voice_tracking: dict = field(default_factory=dict)
+    native_checks: dict = field(default_factory=dict)
     anchor_task: asyncio.Task | None = None
     owner_profile: str = ""
     worlds: MondesAppel = field(default_factory=MondesAppel)
@@ -408,7 +413,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     @app.get("/api/ligne")
     async def line():
-        return {"service":"sawm-appel-vocal-local","version":11}
+        return {"service":"sawm-appel-vocal-local","version":12}
 
     @app.get("/api/status")
     async def status():
@@ -437,12 +442,15 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 for task in group: task.cancel()
             c.speech_tasks.clear()
             c.transcripts.clear()
-            for task,_,_ in c.voice_prefetch.values(): task.cancel()
+            for pre in c.voice_prefetch.values(): pre[0].cancel()
             c.voice_prefetch.clear()
+            for task in c.native_checks.values():task.cancel()
+            c.native_checks.clear()
             if c.resume_read: c.resume_read.cancel()
             if c.voice_check: c.voice_check.cancel()
             c.profile = ""
             c.voice_anchor=None
+            c.owner_references.clear();c.voice_tracking.clear()
             c.owner_profile=''
             c.worlds.clear()
             for task in c.observations.values():task.cancel()
@@ -539,16 +547,45 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         if hasattr(memory,'identify_detail'): return await memory.identify_detail(payload)
         return {'accepted':await memory.identify(payload),'score':None}
 
+    async def qualified_voice(c,payload,profile):
+        result=await voice_result(payload)
+        if result.get('accepted') is True and call is c and c.phase!='termine':
+            state=await memory.readiness()
+            if state.get('enrolled') and state.get('profile')==profile and (not c.owner_profile or c.owner_profile==profile):
+                c.owner_profile=profile
+                # A late native receipt improves future local checks. It never switches
+                # current identity or exposes old memories from an obsolete audio sample.
+                anchor(c,payload)
+                supervision.event('speaker.native_receipt',call_id=c.id,epoch=c.epoch,
+                                  state='match',score=result.get('score'),method='Basira')
+        return result
+
+    def native_check(c,payload,profile,turn_id=None):
+        key=(profile,turn_id or c.turn_id,hashlib.sha256(payload).hexdigest())
+        task=c.native_checks.get(key)
+        if task is None:
+            if sum(not t.done() for t in c.native_checks.values())>=2:
+                raise ErreurMemoire('Une vérification vocale est encore en cours.')
+            for old,t in list(c.native_checks.items()):
+                if len(c.native_checks)>=8 and t.done():c.native_checks.pop(old)
+            task=asyncio.create_task(qualified_voice(c,payload,profile))
+            c.native_checks[key]=task
+            background_reads.add(task);task.add_done_callback(finished_read)
+        return task
+
     async def identify(c,payload):
         pre=c.voice_prefetch.pop(c.turn_id,None)
-        if pre and pre[2]==c.epoch:
-            task,profile,_epoch=pre
+        digest=hashlib.sha256(payload).hexdigest()
+        if pre and pre[2]==c.epoch and pre[3]==digest:
+            task,profile,_epoch,_digest=pre
             state=await memory.readiness()
             if state.get('profile')==profile:
                 result=await asyncio.shield(task)
             else:
                 task.cancel();result={'accepted':False,'score':None}
-        else: result=await voice_result(payload)
+        else:
+            state=await memory.readiness()
+            result=await asyncio.shield(native_check(c,payload,state.get('profile')))
         c.voice_score=result.get('score')
         return result.get('accepted') is True
 
@@ -594,11 +631,19 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     def anchor(c,payload):
         if not continuity.available():return
-        epoch=c.epoch;profile=c.profile
+        epoch=c.epoch;profile=c.owner_profile or c.profile
         async def bind():
             vector=await continuity.embed(payload)
             if call is c and c.phase!='termine' and c.owner_profile==profile:
-                c.voice_anchor=vector
+                if vector is not None:
+                    if c.voice_anchor is None:c.voice_anchor=vector
+                    if not c.owner_references:c.owner_references=[c.voice_anchor]
+                    if resemblance(vector,c.owner_references)<.995:
+                        c.owner_references=[c.owner_references[0],*(c.owner_references[1:]+[vector])[-3:]]
+                    for world in c.worlds.guests.values():
+                        # Merge reference provenance, never histories or current identity:
+                        # only exact native-verified audio can mark a temporary owner alias.
+                        if payload and payload in world.sample:world.owner_reference=True
         c.anchor_task=asyncio.create_task(bind())
         background_reads.add(c.anchor_task);c.anchor_task.add_done_callback(finished_read)
 
@@ -630,7 +675,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             c.resume_due = c.reprise
             c.confirmation_due = added
             c.verified_turn = True
-            supervision.event('speaker.verified',call_id=c.id,state='known',method='Basira voice',score=c.voice_score)
+            supervision.event('speaker.verified',call_id=c.id,epoch=c.epoch,state='known',method='Basira voice',score=c.voice_score)
             emit('speaker',state='known',identity='owner',score=c.voice_score)
             anchor(c,bytes(c.sample))
         c.sample.clear()
@@ -651,12 +696,13 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             if name:c.asked_name=False
             return ''
         c.epoch+=1
-        for task,_,_ in c.voice_prefetch.values(): task.cancel()
+        # Native receipts remain useful as verified reference evidence; a guest
+        # switch invalidates their routing slot, never their in-flight receipt.
         c.voice_prefetch.clear()
         if c.resume_read: c.resume_read.cancel()
         if c.voice_check: c.voice_check.cancel()
         emit('speaker',state='different',identity='guest',name=world.name,speaker_id=world.key,scope='temporary_call')
-        supervision.event('speaker.changed',call_id=c.id,state='different',declared_name=name)
+        supervision.event('speaker.changed',call_id=c.id,epoch=c.epoch,state='different',declared_name=name)
         c.voice_check = None
         c.identity, c.name, c.profile = "guest", world.name, ""
         c.asked_name = False
@@ -700,6 +746,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             c.cache.clear();c.current.clear()
         c.worlds.active='owner';c.owner_profile=c.profile=profile
         c.identity='owner';c.name=None;c.declared_other=False;c.verified_turn=True
+        c.owner_left=False
+        journal.bind(profile)
         c.recognition='basira' if remote else 'local_owner'
         if remote:c.last_remote_voice=time.monotonic()
         c.resume_due=c.resume_due or changed
@@ -712,8 +760,19 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     async def local_verdict(c,clip,vector):
         if c.voice_anchor is None:return {'decision':'uncertain','score':None}
-        if vector is not None and hasattr(continuity,'score'):return continuity.score(vector,c.voice_anchor)
+        if vector is not None and hasattr(continuity,'score'):
+            scores=comparer(vector,c.owner_references or [c.voice_anchor],c.worlds.guests.values())
+            score=resemblance(vector,c.owner_references or [c.voice_anchor])
+            return {'decision':'match' if scores['candidate']=='owner' else 'different' if score<=.38 else 'uncertain','score':score}
         return await continuity.check(clip,c.voice_anchor)
+
+    def track_voice(c,vector,tid,provisional):
+        snapshot=comparer(vector,c.owner_references or ([c.voice_anchor] if c.voice_anchor else []),c.worlds.guests.values())
+        snapshot.update(turn_id=tid,provisional=provisional,at_ms=round(time.time()*1000))
+        c.voice_tracking=snapshot
+        supervision.event('speaker.preview' if provisional else 'speaker.scores',call_id=c.id,turn_id=tid,
+                          epoch=c.epoch,**{k:v for k,v in snapshot.items() if k not in ('turn_id','at_ms')})
+        return snapshot
 
     async def dialogue(c, req):
         data = pcm(req.audio, 3200)
@@ -753,6 +812,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 'declared_name':c.name if c.identity=='guest' else None,'recognition':c.recognition,
                 'presentation_deja_faite':c.guest_introduced if c.identity=='guest' else False,
                 'nom_deja_demande':c.asked_name if c.identity=='guest' else False,
+                'verification_vocale':{**c.voice_tracking,
+                    'native_pending':any(not t.done() for t in c.native_checks.values())},
                 'memory_scope':'person/private' if c.identity=='owner' and c.verified_turn else 'call/speaker/temporary',
                 'contexte_partage_appel':list(c.worlds.topics)})
             try:return await model.expression(history,text,memories,reprise,**opts)
@@ -766,11 +827,12 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         native_checked_this_turn=False
         declared_other=claim['decision']=='autre' or (c.asked_owner and bool(re.fullmatch(r'non[\s.!?,]*',heard,re.I)))
         verdict=await local_verdict(c,clip,c.latest_vector) if voiced>=35 else {'decision':'uncertain','score':None}
+        track_voice(c,c.latest_vector,req.turn_id,False)
+        if verdict['decision']=='different' and c.voice_anchor is not None:c.owner_left=True
         if declared_other:
             # A contradictory declaration closes private context for this voice, but never disables future checks.
             conflict=verdict['decision']=='match'
-            if c.voice_check is not None:conflict=True
-            elif voiced>=150 and c.voice_anchor is None and (c.reprise or c.owner_profile):
+            if voiced>=150 and c.voice_anchor is None and c.voice_check is None and (c.reprise or c.owner_profile):
                 native_checked_this_turn=True
                 try:conflict=await asyncio.wait_for(identify(c,clip[:MAX_SAMPLE]),setting('LUMA_VOICE_DEADLINE',2.5))
                 except (ErreurMemoire,TimeoutError):pass
@@ -778,7 +840,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         else:
             world=c.worlds.guests.get(c.worlds.active)
             guest_changed=bool(world and world.anchor is not None and c.latest_vector is not None and sum(a*b for a,b in zip(world.anchor,c.latest_vector))<=.38)
-            conflict=bool(world and world.conflict_owner and claim['decision']!='meme' and not guest_changed)
+            conflict=bool(world and world.conflict_owner and claim['decision']!='meme' and not guest_changed and not c.owner_left)
             accepted=None
             if verdict['decision']=='match' and not conflict:
                 c.voice_score=verdict['score']
@@ -851,7 +913,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     try:matched=await asyncio.wait_for(identify(c,sample),setting('LUMA_VOICE_DEADLINE',2.5))
                     except (ErreurMemoire,TimeoutError):matched=None
                     if matched:
-                        if world.claimed_other:
+                        if world.claimed_other and not c.owner_left:
                             world.conflict_owner=True
                             emit('speaker.conflict',speaker_id=world.key,state='declared_identity_conflict')
                         elif await restore_owner(c,remote=True):
@@ -962,7 +1024,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             active(c.id)
             note(c,req.turn_id,heard,say)
         c.last_tone = ton
+        c.voice_tracking['assigned_speaker']='owner' if c.verified_turn else c.worlds.active if c.identity=='guest' else None
+        c.voice_tracking['native_pending']=any(not t.done() for t in c.native_checks.values())
         return {"heard":heard,"say":say,"ton":ton,"identity":c.identity,"enrolled_now":added,"recall_ms":ms,
+                "voice_tracking":c.voice_tracking,
                 "speaker_state":"known" if c.verified_turn else "different" if c.identity=='guest' else "uncertain",
                 "memory_write":"queued" if c.identity=='owner' and c.verified_turn else "temporary",
                 "speaker_id":c.worlds.active,"speaker_name":c.contact if c.identity=='owner' and c.verified_turn else c.name,
@@ -991,6 +1056,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                         c.cache.pop(next(iter(c.cache)))
                     return result
                 except (ErreurGeneration, ErreurMemoire, asyncio.CancelledError) as exc:
+                    if isinstance(exc,asyncio.CancelledError) and c.voice_check:
+                        c.voice_check.cancel();c.voice_check=None
+                        c.sample.clear();c.voiced_frames=0;c.frozen=False
                     logging.getLogger("uvicorn.error").warning(
                         "Appel local %s phase=%s issue=%s duree_ms=%d",
                         time.strftime("%Y-%m-%d %H:%M:%S"), c.phase, type(exc).__name__,
@@ -1017,11 +1085,14 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
     @app.post("/api/interrupt")
     async def interrupt(req: Interrupt):
         c = active(req.call_id)
+        if req.turn_id and c.turn_id==req.turn_id and c.voice_check:
+            c.voice_check.cancel();c.voice_check=None
+            c.sample.clear();c.voiced_frames=0;c.frozen=False
         if req.turn_id and (task := c.turns.get(req.turn_id)):
             task.cancel()
             supervision.event('turn.cancelled',call_id=c.id,turn_id=req.turn_id)
         if req.turn_id and (task := c.audio_tasks.get(req.turn_id)): task.cancel()
-        if req.turn_id and (pre := c.voice_prefetch.pop(req.turn_id,None)): pre[0].cancel()
+        if req.turn_id:c.voice_prefetch.pop(req.turn_id,None)
         if req.turn_id and (task := c.observations.pop(req.turn_id,None)):task.cancel()
         for task in c.speech_tasks.get(req.turn_id or 'greeting',set()).copy(): task.cancel()
         return {"ok":True}
@@ -1155,6 +1226,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
     @app.get('/api/supervision')
     async def inspect():
         out=supervision.snapshot()
+        out['voice_tracking']={**call.voice_tracking,
+            'native_pending':any(not t.done() for t in call.native_checks.values())} if call and call.phase!='termine' else {}
         rows=journal.run("SELECT sent,confirmed,COUNT(*) FROM turns WHERE heard!='' GROUP BY sent,confirmed")
         out['events']=[ev for ev in out['events'] if call and ev.get('call_id')==call.id and ev.get('epoch')==call.epoch]
         out['writes']={'queued':sum(n for sent,_,n in rows if not sent),
@@ -1253,11 +1326,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                             if local_frames>=35:
                                 async def scan(payload):
                                     vector=await observe_voice(c,payload)
-                                    if vector and c.voice_anchor and c.epoch==epoch:
-                                        score=sum(a*b for a,b in zip(vector,c.voice_anchor))
-                                        supervision.event('speaker.preview',call_id=c.id,turn_id=tid,epoch=epoch,
-                                            candidate='owner' if score>=.70 else 'other' if score<=.38 else 'uncertain',
-                                            score=score,provisional=True)
+                                    if call is c and c.phase!='termine' and c.epoch==epoch:
+                                        snapshot=track_voice(c,vector,tid,True)
+                                        if snapshot['candidate']!='owner' and c.resume_read:
+                                            c.resume_read.cancel();c.resume_read=None
                                     return vector
                                 c.observations[tid]=asyncio.create_task(scan(local_clip))
                                 background_reads.add(c.observations[tid]);c.observations[tid].add_done_callback(finished_read)
@@ -1268,9 +1340,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                             if frames>=150 and len(sample)>=96000:
                                 state=await memory.readiness()
                                 if state.get('enrolled') and state.get('profile'):
-                                    task=asyncio.create_task(voice_result(sample))
-                                    c.voice_prefetch[tid]=(task,state['profile'],epoch)
-                                    background_reads.add(task);task.add_done_callback(finished_read)
+                                    task=native_check(c,sample,state['profile'],tid)
+                                    c.voice_prefetch[tid]=(task,state['profile'],epoch,hashlib.sha256(sample).hexdigest())
                                     supervision.event('speaker.prefetch',call_id=c.id,turn_id=tid,epoch=epoch,sample_ms=round(len(sample)/32))
                     elif msg.get('text'):
                         command=json.loads(msg['text'])

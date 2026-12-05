@@ -88,6 +88,13 @@ SPEAKER_RULES = """
 L'observation interlocuteur_actuel s'applique à la voix de CE tour. verified_name est le prénom reconnu ;
 declared_name n'est qu'un nom déclaré. Ne conserve pas une ancienne non-reconnaissance après un retour vérifié.
 Les sujets partagés de l'appel sont publics dans cet appel ; les souvenirs privés restent propres à la personne.
+verification_vocale décrit les mesures actuelles : une analyse provisoire ou native_pending ne veut pas dire
+que cette personne n'a aucun dossier. Si elle demande à être reconnue et que la comparaison reste en cours,
+dis que la vérification n'est pas encore confirmée et attends une phrase naturelle plus complète ; ne demande
+pas son prénom à répétition et ne dis jamais « peu importe ». Ne prétends reconnaître ni distinguer deux voix
+sans attribution confirmée. Un indice de similarité est une ressemblance, jamais une probabilité calibrée.
+Lorsqu'une personne annonce qu'elle repasse la main, accuse réception brièvement sans relancer ni inventer
+une échéance ou un détail qui n'a pas été donné. Attends la nouvelle voix ; son nom annoncé ne l'identifie pas.
 """
 SYSTEM += SPEAKER_RULES
 # Spécialisation téléphonique du contrat de experiments/basira-arena/affect_state.py.
