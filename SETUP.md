@@ -1,6 +1,6 @@
 # Set up Luma on a Mac
 
-The tested configuration is Apple Silicon with macOS 26, Apple’s macOS 26 build tools, Python 3.14 for the server and CPython 3.11 for Kokoro. Run the commands in Terminal from the repository root. You need a browser with microphone access, audio output and separate credentials for Basira and DeepSeek.
+The tested configuration is Apple Silicon with macOS 26, Apple’s macOS 26 build tools and Python 3.14 for the server. Run the commands in Terminal from the repository root. You need a browser with microphone access, audio output and separate credentials for Basira, DeepSeek and, when selected, Cartesia. The optional local Kokoro engine requires CPython 3.11.
 
 ## Server and French speech recognition
 
@@ -15,6 +15,27 @@ xcrun swiftc -O -parse-as-library transcrire_flux.swift -o transcrire_flux
 If xcrun is missing, run `xcode-select --install`. The probe should report Apple SpeechTranscriber or Apple DictationTranscriber and a French locale. If French is missing, enable French dictation under System Settings → Keyboard → Dictation and rerun the probe once the language resources are installed.
 
 ## French speech synthesis
+
+### Cartesia live streaming
+
+Keep the key on the server. Set `CARTESIA_API_KEY` in the launch environment, or create `~/.config/sawm/luma-cartesia.json` outside the checkout with mode `0600`:
+
+```json
+{
+  "api_key": "YOUR_CARTESIA_API_KEY",
+  "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+  "model_id": "sonic-3.6",
+  "api_version": "2026-08-14"
+}
+```
+
+`LUMA_CARTESIA_CONFIG` overrides that path. `CARTESIA_VOICE_ID`, `CARTESIA_MODEL` and `CARTESIA_API_VERSION` override individual values. Automatic selection uses Cartesia when a key is configured; `LUMA_TTS_PROVIDER=cartesia` requires it explicitly, and `LUMA_TTS_PROVIDER=local` selects Kokoro. A configured Cartesia failure is reported; it does not silently change the selected voice. Startup itself spends no TTS credits.
+
+The selected catalogue voice is Daniel. French responses use `language: fr` and 24 kHz mono PCM16. The server forwards chunks from the [Cartesia streaming bytes endpoint](https://docs.cartesia.ai/api-reference/tts/bytes) as they arrive. The browser decodes sample-aligned frames progressively with an 80 ms initial scheduling reserve and a shared audio timeline. Barge-in aborts the browser fetch, scheduled audio and the corresponding server/provider stream. Only fixed public fillers can be cached in RAM. The browser receives neither the key nor raw provider responses. Cartesia receives Luma's response text, including any authorized recalled content used in that answer; microphone samples remain in the existing transcription/Basira pipeline.
+
+Sonic interprets French wording and pacing naturally. Explicit emotion tags are not sent: Cartesia documents those controls as English-only. Tone changes adjust speaking speed within the documented range. They are delivery guidance, not a claim of subjective feelings. See [Cartesia's delivery controls](https://docs.cartesia.ai/build-with-cartesia/capability-guides/volume-speed-emotion).
+
+### Optional local Kokoro engine
 
 The installer requires CPython 3.11 and pip 22.3 or later. It verifies both model file hashes and the 13 pinned packages, then synthesises a French phrase at 24 kHz. The default runtime directory is `~/Library/Application Support/SAWM/Appel local-voix`. To choose another directory, export an absolute path in `SAWM_LUMA_VOIX` before installing and launching.
 
@@ -100,7 +121,7 @@ These are time budgets, not latency promises. The first sentence can play before
 
 ## Upgrade and rollback
 
-Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The launcher recognizes versions 1–8, verifies that the listening process belongs to this exact app and owner, and replaces it with version 9. It preserves the owner profile and private journal. It does not touch the production Basira service. Do not start a second copy against the same profile to perform benchmarks.
+Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The launcher recognizes versions 1–9, verifies that the listening process belongs to this exact app and owner, and replaces it with version 10. It preserves the owner profile and private journal. It does not touch the production Basira service. Do not start a second copy against the same profile to perform benchmarks.
 
 Before upgrading an existing deployment, back up the private state with SQLite's backup API and copy the voice profile JSON into a private directory. Keep credentials and backups outside Git. To roll back, stop the local launcher-owned process and run the previous code with its compatible state backup. Do not delete the live Basira voiceprint as a rollback step.
 

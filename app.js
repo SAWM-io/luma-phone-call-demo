@@ -69,7 +69,7 @@ function forgetLabel(){return info?.migration?'Supprimer mon empreinte de ce Mac
 function privacyCopy(migration=info?.migration===true){
   const usage='Basira conserve le texte échangé. DeepSeek Flash reçoit le texte du tour et, après reconnaissance, les souvenirs pertinents.';
   const intro=migration?'Votre empreinte actuelle est sur ce Mac. Avec votre accord, un nouvel extrait reconnu sur ce Mac permet d’inscrire votre voix auprès de la même mémoire Basira. L’ancienne empreinte locale est ensuite supprimée.':'Avec votre accord, Basira conserve votre empreinte vocale et compare de courts extraits lors des rappels.';
-  el('voice-data').textContent=intro+' '+usage;
+  el('voice-data').textContent=intro+' '+usage+(info?.voix?.provider==='cartesia'?' Cartesia reçoit le texte des réponses de Luma pour générer la voix. Votre microphone ne lui est pas transmis.':'');
   const agree=migration?'J’autorise l’utilisation de mon microphone et le transfert de ma reconnaissance vocale vers la même mémoire Basira. Un nouvel extrait reconnu sur ce Mac est envoyé à Basira pour y inscrire mon empreinte. Mon ancienne empreinte locale sera supprimée.':'J’autorise l’utilisation de mon microphone et l’envoi de courts extraits de ma voix à Basira pour créer mon empreinte et me reconnaître lors des rappels.';
   el('consent-copy').textContent=agree+' Je peux supprimer mon empreinte de Basira. '+usage;
   el('forget-info').textContent=(migration?'Confirmez pour supprimer l’empreinte de ce Mac. Si une inscription est déjà engagée chez Basira, elle sera également retirée. ':'Confirmez pour supprimer votre empreinte de Basira. ')+'La copie locale de la conversation sera effacée. Le lien avec les souvenirs est coupé. Leur historique demeure dans Basira.';
@@ -78,6 +78,8 @@ function privacyCopy(migration=info?.migration===true){
 async function refresh(){
   try{info=await api('status',undefined,true);privacyCopy();
     el('model').textContent=(info.modele?.ok?'Prêt':'Indisponible')+(info.modele?.modele?' · '+info.modele.modele:'');
+    el('tts').textContent=info.voix?.provider==='cartesia'?'Cartesia · streaming':'Kokoro · local';
+    el('tts').title=info.voix?.detail||'';
     el('memory').textContent=info.memoire?.ok?'Prête':'Indisponible'; el('memory').title=info.memoire?.detail||'';
     el('model').title=info.modele?.detail||''; el('identity').textContent=info.migration?'Sur ce Mac · transfert à confirmer':info.enrolled?'Enregistrée chez Basira':(info.can_forget?'Enregistrement à reprendre':'Aucune');
     el('system').classList.toggle('ready',!!info.can_start);el('system-label').textContent=info.can_start?'Services prêts':'Services à vérifier';
@@ -155,10 +157,62 @@ async function voiceBuffer(text,ton,signal){
     }
   }
 }
+function prepareVoice(text,ton,signal){
+  // Start the next sentence immediately, but only read it when its turn arrives.
+  // Fetch/HTTP backpressure bounds audio awaiting playback.
+  return (info?.voix?.streaming
+    ?request('say/stream',{text,ton,call_id:call,turn_id:work?.id||null},signal).then(response=>({response}))
+    :voiceBuffer(text,ton,signal).then(buffer=>({buffer}))).catch(error=>({error}));
+}
+async function* voiceChunks(prepared,signal){
+  const {buffer,response,error}=await prepared;
+  if(error)throw error;
+  if(buffer){if(!signal.aborted)yield buffer;return;}
+  if(response.headers.get('X-Audio-Protocol')!=='pcm16le-framed'||response.headers.get('X-Audio-Sample-Rate')!=='24000')throw Error('Format audio inattendu.');
+  const reader=response.body.getReader();let pending=new Uint8Array(0),complete=false,total=0;
+  try{
+    while(!signal.aborted){
+      const {done,value}=await reader.read();if(done)break;
+      total+=value.length;if(total>34*1024*1024)throw Error('Flux audio trop long.');
+      const data=new Uint8Array(pending.length+value.length);data.set(pending);data.set(value,pending.length);pending=data;
+      while(pending.length>=4){
+        const n=new DataView(pending.buffer,pending.byteOffset,4).getUint32(0);
+        if(n===0xffffffff)throw Error('La fin du flux vocal n’a pas abouti.');
+        if(n===0){if(pending.length!==4)throw Error('Fin audio invalide.');complete=true;return;}
+        if(n>65536||n%2)throw Error('Fragment audio invalide.');
+        if(pending.length<4+n)break;
+        const audio=audioCtx.createBuffer(1,n/2,24000),samples=audio.getChannelData(0);
+        const view=new DataView(pending.buffer,pending.byteOffset+4,n);
+        for(let i=0;i<samples.length;i++)samples[i]=view.getInt16(i*2,true)/32768;
+        pending=pending.slice(4+n);
+        if(signal.aborted)return;
+        yield audio;
+      }
+    }
+    if(!signal.aborted&&!complete)throw Error('Le flux vocal a été interrompu.');
+  }finally{await reader.cancel().catch(()=>{});}
+}
+async function playVoice(prepared,s,earliest,live,onFirst){
+  let clip=null;
+  try{
+  for await(const buffer of voiceChunks(prepared,s.ctl.signal)){
+    if(!live()||s.ctl.signal.aborted)break;
+    // A small initial reserve absorbs packet jitter; later buffers share one timeline.
+    const when=clip?.end||Math.max(earliest||0,audioCtx.currentTime+(info?.voix?.streaming ? .08 : 0));
+    clip=queueVoice(s,buffer,when);
+    if(onFirst){onFirst(Math.max(0,clip.end-buffer.duration-audioCtx.currentTime)*1000);onFirst=null;}
+  }
+  return clip;
+  }catch(e){
+    // A failed stream must not leave scheduled audio playing after the UI resumes listening.
+    for(const node of s.sources){try{node.stop();}catch{}node.disconnect();}
+    s.finish?.();throw e;
+  }
+}
 function queueVoice(s,buffer,earliest){
   const source=audioCtx.createBufferSource();
   source.buffer=buffer;s.sources.add(source);s.source=source;
-  if(s.waiting){s.level=audioCtx.createGain();source.connect(s.level).connect(outputBus);}
+  if(s.waiting){if(!s.level){s.level=audioCtx.createGain();s.level.connect(outputBus);}source.connect(s.level);}
   else source.connect(outputBus);
   const finished=new Promise(resolve=>{
     source.onended=()=>{s.sources.delete(source);source.disconnect();resolve();};
@@ -174,18 +228,15 @@ async function say(text,stamp,version,ton='chaleureux',isWait=false){
   const style=typeof ton==='string'&&ton.trim()?ton:'chaleureux';
   const parts=isWait?[text]:speechParts(text);
   const live=()=>speaker===s&&current(stamp,version);
-  const timer=setTimeout(()=>s.ctl.abort(),25000);
+  const timer=setTimeout(()=>s.ctl.abort(),60000);
   let clip;
   try{
-    const first=await voiceBuffer(parts[0],style,s.ctl.signal);
-    if(!live())return;
-    clip=queueVoice(s,first,0);
-    if(isWait){heardWaits.push(text.toLocaleLowerCase('fr'));if(heardWaits.length>2)heardWaits.shift();}
-    if(parts.length===2){
-      const tail=await voiceBuffer(parts[1],style,s.ctl.signal);
+    const prepared=parts.map(part=>prepareVoice(part,style,s.ctl.signal));
+    for(const part of prepared){
       if(!live())return;
-      clip=queueVoice(s,tail,clip.end);
+      clip=await playVoice(part,s,clip?.end||0,live)||clip;
     }
+    if(isWait&&clip){heardWaits.push(text.toLocaleLowerCase('fr'));if(heardWaits.length>2)heardWaits.shift();}
   }catch{
     if(live()&&!isWait)note('Ligne',clip?'La fin de la réponse n’a pas pu être lue.':'La lecture audio a échoué. La réponse est affichée.');
   }
@@ -592,22 +643,25 @@ async function finishClip(){
       said=true;clearInterval(timer);spoken=true;note('Luma',row.text);
       // Synthesize the next sentence while the previous sentence is playing.
       const begun=performance.now();
-      const buffer=voiceBuffer(row.text,row.ton,job.ctl.signal).catch(e=>{if(e.name!=='AbortError')note('Ligne','La voix locale est indisponible ; la réponse reste affichée.');return null;});
+      const prepared=prepareVoice(row.text,row.ton,job.ctl.signal);
       chain=chain.then(async()=>{
         if(!current(stamp,version))return;
         await finishWaitingVoice();
-        const audio=await buffer;if(!audio||!current(stamp,version))return;
+        if(!current(stamp,version))return;
         if(!ss){
           stopSpeech();ss={ctl:job.ctl,sources:new Set(),source:null,waiting:false};
           ss.done=new Promise(resolve=>ss.finish=resolve);speaker=ss;
         }
         if(speaker!==ss)return;
         paint('speaking','Vous pouvez prendre la parole.');
-        clip=queueVoice(ss,audio,clip?.end||0);
-        if(!audioStarted){
-          audioStarted=true;sendMetric('speech_end_to_first_sound_ms',performance.now()-endedAt);
-          sendMetric('tts_first_chunk_ms',performance.now()-begun);
-        }
+        try{
+          clip=await playVoice(prepared,ss,clip?.end||0,()=>speaker===ss&&current(stamp,version),delay=>{
+            if(!audioStarted){
+              audioStarted=true;sendMetric('speech_end_to_first_sound_ms',performance.now()-endedAt+delay);
+              sendMetric('tts_first_chunk_ms',performance.now()-begun+delay);
+            }
+          })||clip;
+        }catch(e){if(e.name!=='AbortError'&&current(stamp,version))note('Ligne','La lecture audio a été interrompue ; la réponse reste affichée.');}
       });
     }
     const response=await request('dialogue/stream',body,job.ctl.signal);

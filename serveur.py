@@ -2,7 +2,7 @@
 import asyncio
 import base64
 import binascii
-from contextlib import asynccontextmanager, closing, suppress
+from contextlib import asynccontextmanager, aclosing, closing, suppress
 from dataclasses import dataclass, field
 import logging
 import json
@@ -12,7 +12,10 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import struct
 import time
+import io
+import wave
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -20,7 +23,7 @@ from pydantic import BaseModel, Field
 
 from memoire import ConfirmationDefinitive, ErreurMemoire, Memoire, close_transport
 from modele import ErreurGeneration, Modele
-from voix_luma import VoixLuma
+from voix_cartesia import creer_voix, ErreurVoix
 from identite import CONTACT_EXEMPLE, identite_declaree, simple
 from expression import Ton, hesitation, refus_net
 import numpy as np
@@ -235,11 +238,11 @@ def useful_speech(data):
     return frames[kept].tobytes(), int(np.count_nonzero(mask))
 
 
-def create_app(state_dir=None, memory=None, model=None, continuity=None):
+def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=None):
     root = Path(state_dir or os.getenv("SAWM_APPEL_ETAT", DEFAULT_STATE))
     memory = memory if memory is not None else Memoire(root)
     model = model if model is not None else Modele()
-    voice = VoixLuma()
+    voice = voice if voice is not None else creer_voix()
     continuity = continuity if continuity is not None else ContinuiteVocale()
     research = Recherche()
     supervision = Supervision()
@@ -404,7 +407,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
 
     @app.get("/api/ligne")
     async def line():
-        return {"service":"sawm-appel-vocal-local","version":9}
+        return {"service":"sawm-appel-vocal-local","version":10}
 
     @app.get("/api/status")
     async def status():
@@ -414,7 +417,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
                 "needs_consent":not b.get("enrolled") or bool(b.get("migration")),
                 "can_forget":bool(b.get("can_forget") or b.get("enrolled")),
                 "voice_backend":b.get("voice_backend","remote"),
-                "voice_continuity_available":continuity.available(), "can_start":m["ok"] and b["ok"]}
+                "voice_continuity_available":continuity.available(),
+                "voix":voice.status() if hasattr(voice,'status') else {"ok":True,"provider":"kokoro","streaming":False},
+                "can_start":m["ok"] and b["ok"]}
 
     def active(cid):
         if not call or call.id != cid or call.phase == "termine":
@@ -1047,6 +1052,88 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None):
             if c:
                 c.speech_tasks.get(tid,set()).discard(task)
                 if not c.speech_tasks.get(tid): c.speech_tasks.pop(tid,None)
+
+    @app.post("/api/say/stream")
+    async def say_stream(req: Speech):
+        c=active(req.call_id) if req.call_id else None
+        tid=req.turn_id or 'greeting'
+        queue=asyncio.Queue(maxsize=8)
+        ready=asyncio.get_running_loop().create_future()
+        async def produce():
+            try:
+                if hasattr(voice,'flux'):
+                    async with aclosing(voice.flux(req.text,req.ton)) as audio:
+                        async for pcm in audio:
+                            if not ready.done(): ready.set_result(True)
+                            await queue.put(struct.pack('!I',len(pcm))+pcm)
+                else:
+                    data=await voice.synthese(req.text,req.ton)
+                    with wave.open(io.BytesIO(data),'rb') as wav:
+                        if wav.getparams()[:3]!=(1,2,24000):raise RuntimeError('Format vocal invalide.')
+                        while pcm:=wav.readframes(2048):
+                            if not ready.done(): ready.set_result(True)
+                            await queue.put(struct.pack('!I',len(pcm))+pcm)
+                if not ready.done():ready.set_result(False)
+                await queue.put(struct.pack('!I',0))
+            except asyncio.CancelledError:
+                if not ready.done():ready.cancel()
+                raise
+            except Exception as exc:
+                supervision.event('tts.error',call_id=c.id if c else None,turn_id=tid,
+                                  code=exc.code if isinstance(exc,ErreurVoix) else 'tts_unavailable')
+                if not ready.done():ready.set_result(False)
+                # Explicit error frame: a truncated phrase must not look complete.
+                await queue.put(struct.pack('!I',0xffffffff))
+        task=asyncio.create_task(produce())
+        if c:c.speech_tasks.setdefault(tid,set()).add(task)
+        def detach():
+            if c:
+                c.speech_tasks.get(tid,set()).discard(task)
+                if not c.speech_tasks.get(tid):c.speech_tasks.pop(tid,None)
+        try:
+            if not await ready:
+                task.cancel()
+                await asyncio.gather(task,return_exceptions=True)
+                detach()
+                raise HTTPException(503,'La voix est temporairement indisponible.')
+        except asyncio.CancelledError:
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+            detach()
+            raise HTTPException(409,'Lecture audio annulée.') from None
+        async def body():
+            try:
+                while True:
+                    # Interruption can cancel a producer blocked on backpressure.
+                    if task.cancelled():return
+                    if task.done() and queue.empty():
+                        break
+                    if not queue.empty():
+                        frame=queue.get_nowait()
+                        yield frame
+                        if len(frame)==4:return
+                        continue
+                    get=asyncio.create_task(queue.get())
+                    try:
+                        await asyncio.wait((get,task),return_when=asyncio.FIRST_COMPLETED)
+                        if task.cancelled():return
+                        if not get.done():
+                            get.cancel()
+                            await asyncio.gather(get,return_exceptions=True)
+                            continue
+                        frame=get.result()
+                    finally:
+                        if not get.done():
+                            get.cancel()
+                            await asyncio.gather(get,return_exceptions=True)
+                    yield frame
+                    if len(frame)==4:return
+            finally:
+                task.cancel()
+                await asyncio.gather(task,return_exceptions=True)
+                detach()
+        return StreamingResponse(body(),media_type='application/octet-stream',headers={
+            'X-Audio-Protocol':'pcm16le-framed','X-Audio-Sample-Rate':'24000','X-Accel-Buffering':'no'})
 
     def record(c,tid,kind,data):
         if kind=='metric': supervision.measure(data.get('name','unknown'),data.get('ms'))

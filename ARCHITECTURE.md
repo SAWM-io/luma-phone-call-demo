@@ -1,4 +1,4 @@
-# Luma real-time architecture · version 9
+# Luma real-time architecture · version 10
 
 ## Data flow
 
@@ -97,3 +97,10 @@ Current speaker metadata is supplied to generation independently of historical u
 `modele.py` distinguishes authentication, HTTP, network, timeout, blank JSON, invalid JSON and truncated JSON. DeepSeek documents that JSON-mode non-JSON output can be replaced with spaces: [official JSON Output documentation](https://api-docs.deepseek.com/guides/json_mode/). The structured attempt is bounded by `LUMA_ATTEMPT_DEADLINE` (3.5 seconds by default); at most one plain-speech attempt follows when no speech has been emitted. Authentication failures and user cancellation are not retried. Complete speech survives a truncated optional opinion annex; incomplete trailing words are discarded, not invented. Diagnostic events/logs include counts, finish reason and failure category, never provider body text, keys or chain-of-thought.
 
 The local demo currently has one enrolled persistent owner. Other participants have distinct temporary contexts inside the call. Persistent multi-person enrolment, group authentication, overlapping-speaker separation and liveness are not claimed.
+## Version 10: Cartesia audio transport
+
+With a configured server-side Cartesia key, `voix_cartesia.py` reuses one HTTPX pool and streams raw 24 kHz mono PCM16 from `/tts/bytes`. The API version and selected voice/model are configurable. `/api/say/stream` forwards bounded length-prefixed PCM frames through an eight-frame queue, with distinct end/error markers. The first upstream chunk is required before HTTP success; later failures cannot masquerade as a complete utterance. `/api/say` retains WAV compatibility.
+
+`prepareVoice` starts each sentence request immediately; `voiceChunks` handles split frame headers and samples, and `playVoice` schedules Web Audio buffers continuously with an initial 80 ms reserve. All output still passes through the existing echo-reference bus. The same turn ID owns generation, audio fetch and provider tasks, so interruption and hangup close them together. Cancellation also explicitly closes an upstream generator blocked by backpressure. No provider retry occurs after the first audio has been emitted, preventing repeated speech.
+
+The one-owner Basira verification, temporary guest worlds and memory-scope boundaries are unchanged. Only the response text is sent to Cartesia. French tone uses wording and modest speed guidance; English-only emotion controls are not claimed for French.

@@ -4,6 +4,8 @@ A SAWM voice-agent demo powered by Basira. Talk naturally, interrupt Luma, drop 
 
 **Try it:** [Mac setup](SETUP.md), then open `http://127.0.0.1:8791`. Choose **Faire sonner**, **Décrocher**, and allow microphone access. Existing voice profiles are preserved. A new profile requires consent. The interface and spoken dialogue are French; repository documentation is English.
 
+Version 10 adds Cartesia Sonic 3.6 live speech with a configurable voice. PCM audio reaches the browser before the complete sentence has been synthesized. Interruption cancels the provider stream and scheduled playback. Keep your Cartesia key in the server environment or the private configuration described in [setup](SETUP.md#cartesia-live-streaming); it is never shipped to the browser. Kokoro remains available as an explicit local option.
+
 ## What runs continuously
 
 The microphone remains active while Luma speaks. An AudioWorklet applies adaptive speech detection and an echo-reference filter. PCM is sent over a local WebSocket to Apple SpeechAnalyzer, which emits partial transcripts. DeepSeek Flash streams its JSON response; only the spoken-text field reaches synthesis. Kokoro generates sentences ahead of playback, and the browser schedules them on the same AudioContext timeline. Interruption stops queued audio and cancels the obsolete generation and synthesis tasks.
