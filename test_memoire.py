@@ -283,6 +283,14 @@ class MemoireTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(self.calls[-1][1]['as_of_knowledge_time_ms'],int)
         self.assertIn('historique',got['indices'])
 
+    async def test_english_relative_history_uses_scoped_deep_recall(self):
+        await self.memory.enroll(self.audio);self.calls.clear()
+        with patch.dict(os.environ,{'LUMA_RECALL_MODE':'tsst'}):
+            await self.memory.recall_context('What was the Luxembourg budget two days ago?')
+        self.assertEqual(self.calls[-1][0],'recall')
+        self.assertEqual(self.calls[-1][1]['depth'],320)
+        self.assertEqual(self.calls[-1][1]['entity_id'],self.memory._read()['entity'])
+
     async def test_recall_does_not_wait_for_mutation_file_lock(self):
         import fcntl
         await self.memory.enroll(self.audio)

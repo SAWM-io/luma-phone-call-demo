@@ -161,7 +161,7 @@ class CallMemoryController(unittest.TestCase):
         self.assertNotIn('connected',report['call_memory'])
         self.assertFalse(report['call_memory']['expiry_deletes_remote'])
         self.assertEqual(len(report['call_threads']),1)
-        self.assertEqual(self.client.get('/api/ligne').json()['version'],19)
+        self.assertEqual(self.client.get('/api/ligne').json()['version'],20)
 
     def test_forget_reports_partial_remote_failure_and_can_retry(self):
         self.listen('heard');old=self.cid;self.new_call();self.listen('new')
@@ -185,7 +185,7 @@ class CallMemoryController(unittest.TestCase):
         self.assertTrue(all(row['label']=='Alice' for row in report['call_threads'][0]['quotes']))
         update=next(row for row in report['speaker_updates'] if row['turn_id']=='unnamed')
         self.assertFalse(update['verified']);self.assertEqual(update['source'],'stable_guest_name')
-        self.assertEqual(report['call']['identity'],'pending');self.assertEqual(self.mem.reads,[])
+        self.assertEqual(report['call']['identity'],'guest');self.assertEqual(self.mem.reads,[])
 
     def test_prompt_quotes_are_bounded_and_do_not_mutate_shared_history(self):
         self.model.words[2000]='Proposition technique entendue. '*60

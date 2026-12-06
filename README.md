@@ -2,7 +2,19 @@
 
 A SAWM voice-agent demo powered by Basira. Talk naturally, interrupt Luma, drop the local call and answer the callback. Basira verifies the speaker before Luma uses that person's memories. The agent can discuss an unexpected subject, search public information and consult authorized documents without returning every conversation to a sales script.
 
-**Try it:** [Mac setup](SETUP.md), then open `http://127.0.0.1:8791`. Choose **Faire sonner**, **Décrocher**, and allow microphone access. Existing voice profiles are preserved. A new profile requires consent. The interface and spoken dialogue are French; repository documentation is English.
+**Try it:** [Mac setup](SETUP.md), then open `http://127.0.0.1:8791`. Choose **Faire sonner**, **Décrocher**, and allow microphone access. Existing voice profiles are preserved. A new profile requires consent. The interface is French; explicit live requests select French or English speech. Repository documentation is English.
+
+## Current release · version 20
+
+An adaptive monitor estimates whether one voice is stable, a handoff needs checking, or multiple voices have been heard. This is a soft processing-cost hint, not a physical headcount or identity proof. Stable speech uses a lighter local sentinel; original-audio overlap detection and the full private-access comparison remain in place. Positive overlap anywhere in the take keeps mixed audio out of owner verification and personal writes.
+
+Authorized owner recall can start alongside transcription. A bounded, profile-scoped 60-second cache survives ordinary follow-ups and is sealed during uncertainty rather than erased. An explicit same-dossier reference with a matching topic can reuse its evidence; dated history and a different named topic retain separate routing. A completed clean long-speech chunk can authorize its response from fresh full-sample proof. Starting new audio invalidates that proof and private response-cache replay. Shared dialogue and attributed speaker threads remain available through handoffs.
+
+The final Python run completed **392 tests in 22.783 seconds with one optional English test skipped**. Full and progressive Chrome regressions passed with zero JavaScript errors. The [v20 qualification receipt](essais/pertinence-v20.json) distinguishes two real Flash requests made before the follow-up fix from the post-fix audio/payload/cache replay. Native owner identity and personal recall were mocked in that qualification. It establishes neither real-human recognition accuracy nor end-to-end telephone latency. See [validation](VALIDATION.md) for the exact scope.
+
+## Release history
+
+The following version notes describe their original implementation; the current behavior and thresholds are documented above and in [architecture](ARCHITECTURE.md).
 
 Version 10 adds Cartesia Sonic 3.6 live speech with a configurable voice. PCM audio reaches the browser before the complete sentence has been synthesized. Interruption cancels the provider stream and scheduled playback. Keep your Cartesia key in the server environment or the private configuration described in [setup](SETUP.md#cartesia-live-streaming); it is never shipped to the browser. Kokoro remains available as an explicit local option.
 
@@ -26,14 +38,14 @@ Version 19 samples incoming original audio every second with a three-second roll
 
 ## What runs continuously
 
-The microphone remains active while Luma speaks. An AudioWorklet applies adaptive speech detection and an echo-reference filter. PCM is sent over a local WebSocket to Apple SpeechAnalyzer, which emits partial transcripts. DeepSeek Flash streams its JSON response; only the spoken-text field reaches synthesis. Kokoro generates sentences ahead of playback, and the browser schedules them on the same AudioContext timeline. Interruption stops queued audio and cancels the obsolete generation and synthesis tasks.
+The microphone remains active while Luma speaks. An AudioWorklet applies adaptive speech detection and an echo-reference filter. PCM is sent over a local WebSocket to installed Apple speech engines, which emit partial transcripts. DeepSeek Flash streams its JSON response; only the spoken-text field reaches synthesis. Cartesia streams PCM when configured; the optional local Kokoro engine prepares sentence WAVs. The browser schedules output on one AudioContext timeline. Interruption stops queued audio and cancels obsolete generation and synthesis tasks.
 
 Audio capture and text generation are streamed. Kokoro currently returns a WAV for each generated sentence; this is **not token-by-token waveform generation**. Playback can be continuous when the next buffer arrives in time. Network or synthesis stalls can still cause a gap. There is no zero-latency guarantee.
 
 ## Recognition, memory and expression
 
 - A phone number and a declared name never authorize access to private memories. Basira verifies a fresh speech sample; short or uncertain turns receive temporary context.
-- Speaker checks continue during an established call. A different speaker clears private context, cached recalls and the previous conversational interpretation. A declared identity conflict stays separate until reverified.
+- Speaker checks continue during an established call. Uncertainty closes current private access while retaining a sealed owner cache and trusted references. Fresh owner verification is required to reuse it; another voice cannot open it. A declared identity conflict stays separate until reverified.
 - L1 retains live context; L2 retrieves relevant evidence automatically; L3 can use native Flashback for an explicit historical date. Evidence must pass scope, identifier and integrity checks.
 - The durable outbox distinguishes queued, accepted, confirmed and failed writes. Recent local turns remain available while Cloud ingestion runs.
 - Luma selects a warm, curious, enthusiastic, empathetic, composed or thoughtful delivery. Its revisable opinions are linked to evidence and projected only after the associated Basira write is confirmed. These are generated expressions and interpretations, not a claim of subjective feelings.

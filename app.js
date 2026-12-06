@@ -120,11 +120,11 @@ function separatedRows(items){
 }
 function capturedRows(items){
   if(!Array.isArray(items)||!items.length||items.length>2)return false;
-  if(items.some(item=>item?.verified!==false||!['separated_audio','live_audio'].includes(item.recognition)||typeof item.text!=='string'||typeof item.turn_id!=='string'))return false;
+  if(items.some(item=>!item||!(item.verified===false||item.verified===true&&item.recognition==='live_audio'&&item.speaker_id==='owner')||!['separated_audio','live_audio'].includes(item.recognition)||typeof item.text!=='string'||typeof item.turn_id!=='string'))return false;
   for(const item of items){
     if(el('transcript').querySelector('[data-turn-id="'+CSS.escape(item.turn_id)+'"]'))continue;
     const row=note('Vous',item.text);row.dataset.turnId=item.turn_id;row.dataset.source=item.recognition;
-    labelSpeaker(row,item.name,false,'separated_audio');
+    labelSpeaker(row,item.name,item.verified,item.verified?'live_audio':'separated_audio');
   }
   return true;
 }
@@ -727,6 +727,9 @@ async function supervision(){
     el('metric-memory-wait').textContent=timeLabel('memory_wait_ms')+' / '+timeLabel('memory_backend_ms');
     el('metric-sentence').textContent=timeLabel('llm_first_sentence_ms');
     el('metric-context').textContent=(r.call_context?.user_events||0)+' paroles · '+(r.call_context?.played_events||0)+' réponses lues';
+    const monitor=r.conversation_monitor||{};
+    const modes={single:'Une voix suivie · surveillance légère',multiple:'Plusieurs voix détectées',switching:'Changement de voix ou relais à vérifier',discovering:'Interlocuteur en cours de repérage'};
+    el('metric-listening-mode').textContent=r.call?(modes[monitor.mode]||'À confirmer')+(monitor.participant_count?' · '+monitor.participant_count+' voix observée(s)':''):'Ligne au repos';
     const trace=el('call-trace');trace.replaceChildren();
     for(const ev of (r.trace||[]).slice(-24).reverse()){
       const li=document.createElement('li'),at=document.createElement('time'),stage=document.createElement('strong'),detail=document.createElement('span');
@@ -801,7 +804,8 @@ async function respondToCaptured(stamp){
     pendingCapturedReply=false;paint('processing','Luma reprend le fil…');
     const response=await request('respond',{call_id:id,turn_id:job.id},job.ctl.signal),r=await response.json();
     if(!current(stamp,version)||work!==job)return;
-    work=null;identity='pending';currentSpeakerName='';currentSpeakerKey='';paintIdentity();
+    work=null;identity=r.identity==='owner'?'owner':r.identity==='guest'?'guest':'pending';
+    currentSpeakerName=r.speaker_name||'';currentSpeakerKey=r.speaker_id||'';paintIdentity();
     if(r.say)await speakLine(r.say,stamp,version,r.ton,r.segment_id);
     if(current(stamp,version))listen(stamp);
   }catch(error){if(error.name!=='AbortError'&&current(stamp,version)){note('Ligne','Le fil est conservé, mais cette réponse n’a pas abouti.');listen(stamp);}}

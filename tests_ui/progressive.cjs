@@ -1,4 +1,4 @@
-/* Actual v17 browser capture with synthetic PCM and controlled local API fixtures.
+/* Actual browser capture with synthetic PCM and controlled local API fixtures.
  * Sixteen seconds of logical audio are fed faster than wall time; no physical
  * microphone, TTS, Cloud Basira, model request, or external network is used.
  */
@@ -16,6 +16,7 @@ async function main(){
   const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     headless:true,args:['--mute-audio','--disable-background-networking','--disable-component-update','--no-first-run']});
   const gates=[],arrivals=[],responds=[],aborted=[],errors=[];
+  let ownerResponse=false,monitorState={mode:'single',participant_count:1};
   try{
     const page=await browser.newPage();
     page.on('pageerror',error=>errors.push(error.message));
@@ -38,7 +39,7 @@ async function main(){
       const pathname=url.pathname;
       if(pathname==='/api/status')return route.fulfill({json:{can_start:true,enrolled:true,needs_consent:false,
         overlap:{enabled:true,available:true,beta:true},modele:{ok:true},memoire:{ok:true}}});
-      if(pathname==='/api/supervision')return route.fulfill({json:{call:{id:'fixture-call',identity:'pending',speakers:[]},voice_progress:[]}});
+      if(pathname==='/api/supervision')return route.fulfill({json:{call:{id:'fixture-call',identity:'pending',speakers:[]},voice_progress:[],conversation_monitor:monitorState}});
       if(pathname==='/api/listen'){
         assert.equal(request.headers()['x-appel-local'],'1');
         const body=request.postDataJSON(),index=arrivals.length;
@@ -60,6 +61,8 @@ async function main(){
         const body=request.postDataJSON();responds.push(body);
         assert.equal(arrivals.length,2);assert.equal(body.call_id,'fixture-call');
         assert.ok(!arrivals.some(item=>item.turn_id===body.turn_id),'Response ID must differ from audio IDs.');
+        if(ownerResponse)return route.fulfill({json:{heard:'',say:'',ton:'pose',identity:'owner',speaker_state:'known',
+          speaker_id:'owner',speaker_name:'Camille',speaker_scope:'person/private',memory_write:'queued',segment_id:null}});
         return route.fulfill({json:{heard:'',say:'',ton:'pose',identity:'guest',speaker_state:'uncertain',
           speaker_scope:'call/shared',memory_write:'temporary',segment_id:null}});
       }
@@ -71,6 +74,8 @@ async function main(){
     });
     await page.goto(origin);
     await page.waitForFunction(()=>window.eval('info')?.overlap?.enabled===true);
+    await page.locator('#metric-listening-mode').filter({hasText:'Une voix suivie'}).waitFor();
+    assert.match(await page.locator('#metric-listening-mode').innerText(),/1 voix observée/);
     await page.evaluate(()=>{
       call='fixture-call';seq=42;generation=1;answerReady=true;identity='pending';
       audioCtx={sampleRate:16000,currentTime:0,state:'running'};
@@ -118,8 +123,31 @@ async function main(){
     assert.ok(captions.every(text=>text.includes('attribution provisoire')));
     assert.equal(await page.locator('#transcript [data-source="live_audio"]').count(),1);
     assert.equal(await page.locator('#transcript [data-source="separated_audio"]').count(),2);
-    assert.equal(await page.evaluate(()=>identity),'pending');assert.equal(await page.evaluate(()=>captureJobs.size),0);
+    assert.equal(await page.evaluate(()=>identity),'guest');assert.equal(await page.evaluate(()=>captureJobs.size),0);
     assert.equal(await page.evaluate(()=>stream.active),true);assert.equal(await page.evaluate(()=>window.physicalMicrophoneRequests),0);
+    monitorState={mode:'multiple',participant_count:2};
+    await page.evaluate(()=>supervision());
+    await page.locator('#metric-listening-mode').filter({hasText:'Plusieurs voix détectées'}).waitFor();
+    assert.match(await page.locator('#metric-listening-mode').innerText(),/2 voix observée/);
+    const ownerRows=await page.evaluate(()=>{
+      const accepted=capturedRows([{turn_id:'verified_owner_capture',speaker_id:'owner',name:'Camille',
+        text:'Question entendue dans une prise complète et propre.',recognition:'live_audio',verified:true}]);
+      const separatedRejected=!capturedRows([{turn_id:'forbidden_verified_stem',speaker_id:'owner',name:'Camille',
+        text:'Cette attribution ne peut pas être certifiée.',recognition:'separated_audio',verified:true}]);
+      const guestRejected=!capturedRows([{turn_id:'forbidden_verified_guest',speaker_id:'speaker_alice',name:'Alice',
+        text:'Cette attribution ne peut pas être certifiée.',recognition:'live_audio',verified:true}]);
+      return {accepted,separatedRejected,guestRejected,identity};
+    });
+    assert.deepEqual(ownerRows,{accepted:true,separatedRejected:true,guestRejected:true,identity:'guest'});
+    assert.match(await page.locator('#transcript [data-turn-id="verified_owner_capture"] b').innerText(),/Camille.*voix reconnue/);
+    ownerResponse=true;
+    await page.evaluate(async()=>{pendingCapturedReply=true;await respondToCaptured(seq);});
+    assert.equal(responds.length,2);assert.equal(await page.evaluate(()=>identity),'owner');
+    assert.equal(await page.evaluate(()=>currentSpeakerKey),'owner');
+    assert.match(await page.locator('#call-identity').innerText(),/Voix reconnue pour cet appel/);
+    const separatedLabels=await page.locator('#transcript [data-source="separated_audio"] b').allTextContents();
+    assert.ok(separatedLabels.every(text=>text.includes('attribution provisoire')));
+    assert.equal(await page.locator('#transcript [data-turn-id^="forbidden_verified_"]').count(),0);
     const before=await page.locator('#voice-progress').innerText();
     await page.evaluate(()=>{
       const previous=window.fixtureSockets[0];call='new-call';seq++;arm(seq);openAudioStream(take);
@@ -132,8 +160,10 @@ async function main(){
     const result={simulated_services:true,logical_audio_seconds:16,microphone_used:false,external_calls:0,
       actual_vad_and_eight_second_boundary:true,second_chunk_captured_while_first_pending:true,
       ingest_not_cancelled_by_following_speech:true,no_premature_response:true,ingest_order_preserved:true,
-      one_and_two_track_rows_retained:true,ready_voice_is_temporary:true,no_owner_authority:true,
-      response_waits_for_both_chunks:true,microphone_stays_active:true,cross_call_progress_ignored:true,javascript_errors:0};
+      one_and_two_track_rows_retained:true,ready_voice_is_temporary:true,provisional_rows_do_not_authorize_owner:true,
+      verified_owner_live_capture_labeled:true,owner_response_keeps_owner_state:true,verified_separated_stem_rejected:true,
+      adaptive_single_and_multiple_counts_visible:true,response_waits_for_both_chunks:true,microphone_stays_active:true,
+      cross_call_progress_ignored:true,javascript_errors:0};
     console.log(JSON.stringify(result,null,2));
     if(process.env.LUMA_UI_PROOF)fs.writeFileSync(process.env.LUMA_UI_PROOF,JSON.stringify(result,null,2));
   }finally{

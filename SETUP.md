@@ -2,7 +2,7 @@
 
 The tested configuration is Apple Silicon with macOS 26, Apple’s macOS 26 build tools and Python 3.14 for the server. Run the commands in Terminal from the repository root. You need a browser with microphone access, audio output and separate credentials for Basira, DeepSeek and, when selected, Cartesia. The optional local Kokoro engine requires CPython 3.11.
 
-## Server and French speech recognition
+## Server and installed speech assets
 
 ```sh
 python3.14 -m venv .venv
@@ -10,11 +10,13 @@ python3.14 -m venv .venv
 xcrun swiftc -O -parse-as-library transcrire.swift -o transcrire
 xcrun swiftc -O -parse-as-library transcrire_flux.swift -o transcrire_flux
 ./transcrire --probe
+./transcrire --list-locales
+./transcrire --locale en-US --probe
 ```
 
 If xcrun is missing, run `xcode-select --install`. The probe should report Apple SpeechTranscriber or Apple DictationTranscriber and a French locale. If French is missing, enable French dictation under System Settings → Keyboard → Dictation and rerun the probe once the language resources are installed.
 
-## French speech synthesis
+## Speech synthesis
 
 ### Cartesia live streaming
 
@@ -31,7 +33,7 @@ Keep the key on the server. Set `CARTESIA_API_KEY` in the launch environment, or
 
 `LUMA_CARTESIA_CONFIG` overrides that path. `CARTESIA_VOICE_ID`, `CARTESIA_MODEL` and `CARTESIA_API_VERSION` override individual values. Automatic selection uses Cartesia when a key is configured; `LUMA_TTS_PROVIDER=cartesia` requires it explicitly, and `LUMA_TTS_PROVIDER=local` selects Kokoro. A configured Cartesia failure is reported; it does not silently change the selected voice. Startup itself spends no TTS credits.
 
-The configuration example uses the Daniel catalogue voice; replace `voice_id` with your chosen voice. French responses use `language: fr` and 24 kHz mono PCM16. The server forwards chunks from the [Cartesia streaming bytes endpoint](https://docs.cartesia.ai/api-reference/tts/bytes) as they arrive. The browser decodes sample-aligned frames progressively with an 80 ms initial scheduling reserve and a shared audio timeline. Barge-in aborts the browser fetch, scheduled audio and the corresponding server/provider stream. Only fixed public fillers can be cached in RAM. The browser receives neither the key nor raw provider responses. Cartesia receives Luma's response text, including any authorized recalled content used in that answer; microphone samples remain in the existing transcription/Basira pipeline.
+Replace the example `voice_id` with your selected voice. Cartesia receives the current conversation language (`fr` or `en`) and returns 24 kHz mono PCM16. The server forwards chunks from the [Cartesia streaming bytes endpoint](https://docs.cartesia.ai/api-reference/tts/bytes) as they arrive. The browser decodes sample-aligned frames progressively with an 80 ms initial scheduling reserve and a shared audio timeline. Barge-in aborts the browser fetch, scheduled audio and the corresponding server/provider stream. Only fixed public fillers can be cached in RAM, separated by language. The browser receives neither the key nor raw provider responses. Cartesia receives Luma's response text, including authorized recalled content used in that answer; microphone samples remain in the existing transcription/Basira pipeline.
 
 Sonic interprets French wording and pacing naturally. Explicit emotion tags are not sent: Cartesia documents those controls as English-only. Tone changes adjust speaking speed within the documented range. They are delivery guidance, not a claim of subjective feelings. See [Cartesia's delivery controls](https://docs.cartesia.ai/build-with-cartesia/capability-guides/volume-speed-emotion).
 
@@ -87,7 +89,7 @@ The launcher opens the phone at http://127.0.0.1:8791. If this version is alread
 These Python tests use simulated services and synthetic speech. The transcription test requires a French system voice and ffmpeg on the PATH.
 
 ```sh
-.venv/bin/python -m unittest test_memoire test_modele test_serveur test_experience_luma test_voix_luma test_temps_reel
+.venv/bin/python -m unittest discover -p 'test_*.py'
 ```
 
 The optional test_voix_locale suite covers legacy WeSpeaker profiles. Set SAWM_PROJECT_ROOT to the existing project containing output/prototype-voix-20261126/env/bin/python and output/prototype-voix-20261126/modeles/wespeaker_en_voxceleb_resnet34_LM.cmn.onnx, then run `.venv/bin/python -m unittest test_voix_locale`. It uses the Thomas and Amélie system voices.
@@ -100,6 +102,7 @@ npm install --prefix "$outils_ui" playwright
 export PLAYWRIGHT_MODULE="$outils_ui/node_modules/playwright"
 export PYTHON="$PWD/.venv/bin/python"
 node tests_ui/parcours.cjs
+node tests_ui/progressive.cjs
 ```
 
 ## Optional services and deadlines
@@ -111,7 +114,6 @@ node tests_ui/parcours.cjs
 | `LUMA_DOCUMENTS_DIR` | unset | Explicitly authorized local `.txt` / `.md` directory; symlinks are skipped |
 | `LUMA_RECALL_MODE` | `tsst` | Native TSST; `classic` selects classic recall |
 | `LUMA_RECALL_DEADLINE` | `1.5` seconds | Foreground wait; a late result can be used if still relevant |
-| `LUMA_LATE_RECALL_DEADLINE` | `8` seconds | Maximum age for a late recall |
 | `LUMA_VOICE_DEADLINE` | `2.5` seconds | Established-call speaker check deadline |
 | `LUMA_TOKEN_DEADLINE` | `6` seconds | Provider connection/stream read timeout |
 | `LUMA_GENERATION_DEADLINE` | `18` seconds | Entire generation, including the optional opinion annex |
@@ -121,7 +123,7 @@ These are time budgets, not latency promises. The first sentence can play before
 
 ## Upgrade and rollback
 
-Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The launcher recognizes versions 1–15, verifies that the listening process belongs to this exact app and owner, and replaces it with version 16. It preserves the owner profile and private journal. It does not touch the production Basira service. Do not start a second copy against the same profile to perform benchmarks.
+End the local call before upgrading. Compile both Swift helpers, install pinned requirements, then run `./Start.command`. The v20 launcher recognizes versions 1–19, verifies that the listening process belongs to this exact checkout and OS user, and replaces the older local simulator. It reuses an existing v20 service. The owner profile and private journal are preserved; the production Basira service is separate. Do not run a second copy against the same profile for benchmarks.
 
 The **Chronologie des traitements** panel and **Télécharger les logs de cet appel** export show metadata-only stage timings across speaker changes. Private rotating files are `trace-appel.jsonl` and `trace-appel.1.jsonl` under the state directory, capped at 512 KiB each with mode 0600. Logging failure increments a diagnostic counter and never stops speech. Do not publish the separate service log or journal as a substitute for this sanitized export.
 
@@ -175,6 +177,8 @@ Add `"call_memory": true` to the same private configuration to enable asynchrono
 The call registry and text outbox live under `~/Library/Application Support/SAWM/Appel local/call-memory`, with private permissions. Access expires after 48 hours; this is **not remote deletion**. Explicit forget requests only the registered call entities and reports unconfirmed deletion if the API key lacks `memory:purge`. It never expands key grants or purges an entire space. The current test key confirmed writes/recall but denied this entity purge; do not describe those test events as remotely deleted. A production account needs an agreed retention policy and a suitable entity-scoped purge grant.
 
 ### Conversation continuity and language
+
+Version 20 supervision shows an adaptive listening mode: discovering, one stable voice, a possible change, or multiple voices heard. These are soft voice observations, not a physical headcount or independent-sample guarantee. Raw overlap detection remains active; stable speech avoids unnecessary guest-reference collection and remote identity checks. Personal recall may start after a clean current owner preview, but private model context requires full current-turn verification. Ordinary same-topic follow-ups reuse a bounded 60-second cache, including explicit same-dossier references with a matching topic. Dated history and a different named topic retain separate routing. New audio closes the private-response proof; uncertainty seals the cache for a later fresh owner match. Completed clean long chunks can establish their own full-sample owner proof; separated audio cannot.
 
 Use the local cut/callback control to continue one conversation. Only finalized shared words and the chosen language carry into the callback; a fresh call ID and fresh speaker/private-memory verification remain mandatory. The same shared entity receives new events without duplicating historical quotes. Ending the conversation clears the pending callback. This continuation is bounded and RAM-only: restarting the service does not automatically reopen old cloud call entities. Stored cloud events and the model's active context are different things.
 

@@ -13,6 +13,7 @@ MARGIN=.06
 MIN_MS=700
 READY_MS=2000
 MAX_PCM=384000
+NATIVE_REFERENCE_MATCH=.995
 
 
 def _vector(value):
@@ -80,8 +81,56 @@ class VoiceAccumulator:
     def clear(self):
         if hasattr(self,'_voices'):
             for voice in self._voices.values():voice.pcm.clear();voice.refs.clear();voice.coverage.clear()
-        self._voices={};self._candidates={};self._seen={};self._receipts=OrderedDict()
+        self._voices={};self._candidates={};self._seen={};self._receipts=OrderedDict();self._owner_guards=[]
         self._prefix=secrets.token_hex(4);self._serial=0
+
+    def _owner_reference(self,vector):
+        score=_score(vector,self._owner_guards)
+        return score is not None and score>=NATIVE_REFERENCE_MATCH
+
+    def _safe_candidate_refs(self,key,refs):
+        if key=='owner' or not refs:return refs
+        # Candidate order is canonical first. Never turn its auxiliary owner
+        # variant into another guest's canonical when an old list is replayed.
+        if self._owner_reference(refs[0]):return ()
+        return tuple([refs[0]]+[ref for ref in refs[1:] if not self._owner_reference(ref)])
+
+    def _drop_voice_evidence(self,key):
+        self._seen={digest:sid for digest,sid in self._seen.items() if sid!=key}
+        self._receipts=OrderedDict((receipt,sid) for receipt,sid in self._receipts.items() if sid!=key)
+
+    def forget_owner_reference(self,vector):
+        """Revoke guest evidence matching one exact native-verified owner take.
+
+        The controller must supply a vector from that fully verified clean
+        take. This only repairs call-local candidates; it never grants private
+        identity. A contaminated real guest keeps its fixed canonical and
+        declared name, but must collect entirely fresh independent fragments.
+        """
+        result={'removed_speaker_ids':[],'reset_speaker_ids':[],'removed_references':0}
+        vector=_vector(vector)
+        if vector is None:return result
+        if not self._owner_reference(vector):
+            self._owner_guards=([self._owner_guards[0]]+self._owner_guards[1:][-2:]+[vector]
+                                if self._owner_guards else [vector])
+        for key,voice in list(self._voices.items()):
+            canonical=_score(vector,[voice.canonical])
+            auxiliary=_score(vector,voice.refs[1:])
+            if canonical is not None and canonical>=NATIVE_REFERENCE_MATCH:
+                result['removed_speaker_ids'].append(key)
+                result['removed_references']+=len(voice.refs)
+                voice.pcm.clear();voice.refs.clear();voice.coverage.clear()
+                voice.unique_ms=0.;voice.observations=0
+                self._drop_voice_evidence(key);del self._voices[key]
+            elif auxiliary is not None and auxiliary>=NATIVE_REFERENCE_MATCH:
+                result['reset_speaker_ids'].append(key)
+                result['removed_references']+=len(voice.refs)-1
+                voice.refs=[voice.canonical]
+                voice.pcm.clear();voice.coverage.clear();voice.unique_ms=0.;voice.observations=0
+                self._drop_voice_evidence(key)
+        self._candidates={key:safe for key,refs in self._candidates.items()
+                          if (safe:=self._safe_candidate_refs(key,refs))}
+        return result
 
     def set_candidates(self,items):
         candidates={}
@@ -92,6 +141,7 @@ class VoiceAccumulator:
             refs=item.get('references',item.get('refs'))
             if refs is None:refs=[item.get('vector')]
             refs=[v for x in islice(refs,4) if (v:=_vector(x)) is not None]
+            refs=self._safe_candidate_refs(key,refs)
             if refs:candidates[key]=tuple(refs)
         self._candidates=candidates
 
@@ -138,6 +188,7 @@ class VoiceAccumulator:
 
     def _rank(self,vector):
         groups={key:refs for key,refs in self._candidates.items()}
+        if self._owner_guards:groups['owner']=tuple(groups.get('owner',()))+tuple(self._owner_guards)
         for voice in self._voices.values():
             identity=voice.candidate_id or voice.key
             groups[identity]=tuple(groups.get(identity,()))+tuple(voice.refs)

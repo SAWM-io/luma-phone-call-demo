@@ -112,7 +112,7 @@ class LiveSpeakers(unittest.TestCase):
     def test_clean_chunks_are_heard_continuously_without_generation_then_shared_respond(self):
         self.provider.mode='clean'
         one=self.listen('chunk_one',fixture.audio(1000,1800));two=self.listen('chunk_two',fixture.audio(2000,1800))
-        self.assertEqual((one['identity'],two['identity']),('pending','pending'))
+        self.assertEqual((one['identity'],two['identity']),('guest','guest'))
         self.assertEqual(two['call_context']['user_events'],2)
         self.assertNotIn('say',one);self.assertNotIn('segment_id',one)
         self.assertEqual(self.model.calls,[])
@@ -124,7 +124,7 @@ class LiveSpeakers(unittest.TestCase):
         self.assertIsNone(call['speaker']['verified_name']);self.assertEqual(call['speaker']['memory_scope'],'call/shared')
         self.assertEqual({row['turn_id'] for row in call['shared'] if row['role']=='user'},{'chunk_one','chunk_two'})
         self.assertTrue(all(not row['verified'] for row in call['shared']))
-        self.assertEqual(self.client.get('/api/supervision').json()['call']['identity'],'pending')
+        self.assertEqual(self.client.get('/api/supervision').json()['call']['identity'],'guest')
 
     def test_independent_clean_chunks_accumulate_on_one_named_guest_without_owner_authority(self):
         self.provider.mode='clean';self.model.words[1000]='Je m’appelle Alice.'
@@ -137,7 +137,7 @@ class LiveSpeakers(unittest.TestCase):
         self.assertEqual(two['separated_transcripts'][0]['name'],'Alice')
         d=self.client.get('/api/supervision').json()
         self.assertEqual([(x['speaker_id'],x['declared_name']) for x in d['call']['speakers']],[(sid,'Alice')])
-        self.assertEqual(d['call']['identity'],'pending');self.assertIsNone(d['call']['speaker_id'])
+        self.assertEqual(d['call']['identity'],'guest');self.assertEqual(d['call']['speaker_id'],sid)
         self.assertEqual((self.mem.adds,self.mem.compares,self.mem.reads,self.mem.writes,self.model.calls),([],[],[],[],[]))
 
     def test_listen_and_respond_are_idempotent_and_reject_cross_endpoint_or_changed_audio(self):

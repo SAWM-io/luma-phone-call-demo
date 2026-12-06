@@ -361,7 +361,7 @@ class Telephone(unittest.TestCase):
         self.assertNotIn("51",first["say"])
         self.assertIn("49 euros",first["say"])
         h,u,m,r,opts = self.flash.sent[-1]
-        self.assertEqual((h,u,m,r,opts["indices"]),([],"À combien est la lampe ?",[],False,{}))
+        self.assertEqual((h,u,m,r,opts["indices"]),([],"À combien est la lampe ?",[],False,{'cloud_read':'unavailable'}))
         self.turn("Oui, je suis là.").raise_for_status()
         self.assertEqual(len(self.mem.reads),1)
         self.assertTrue(all('51 euros' not in x for x in self.flash.sent[-1][2]))
@@ -394,7 +394,7 @@ class Telephone(unittest.TestCase):
                 self.assertIn("49 euros", price["say"])
                 self.assertIsNone(price["recall_ms"])
                 h,u,m,r,opts = self.flash.sent[-1]
-                self.assertEqual((h,u,m,r,opts["indices"]),([],"À combien est la lampe ?",[],False,{}))
+                self.assertEqual((h,u,m,r,opts["indices"]),([],"À combien est la lampe ?",[],False,{'cloud_read':'pending'}))
                 self.turn("Je vous entends.").raise_for_status()
                 self.assertTrue(all('51 euros' not in x for x in self.flash.sent[-1][2]))
                 self.assertFalse(self.flash.sent[-1][3])
@@ -406,7 +406,7 @@ class Telephone(unittest.TestCase):
             self.assertEqual(self.flash.sent[-1][2],[self.mem.excerpt])
             self.assertEqual(len(self.mem.reads),1)
 
-    def test_resultat_tardif_perime_reste_inaccessible(self):
+    def test_resultat_tardif_meme_profil_reste_reutilisable_sans_nouvelle_recherche(self):
         self.mem.profile = "ancien"
         self.mem.pause = True
         self.pick(False)
@@ -418,7 +418,7 @@ class Telephone(unittest.TestCase):
             self.assertTrue(self.mem.finished.wait(2))
             with patch("serveur.LATE_RECALL_SECONDS", 0):
                 self.turn("Continuez.").raise_for_status()
-            self.assertTrue(all('51 euros' not in x for x in self.flash.sent[-1][2]))
+            self.assertIn(self.mem.excerpt,self.flash.sent[-1][2])
             self.assertEqual(len(self.mem.reads),1)
 
     def test_oubli_et_requete_locale(self):

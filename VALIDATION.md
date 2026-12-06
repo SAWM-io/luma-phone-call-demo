@@ -1,5 +1,23 @@
 # Validation · 6 December 2026
 
+## Version 20 · adaptive routing, scoped recall and clean capture
+
+The final full Python run completed **392 tests in 22.783 seconds, with one optional English test skipped**. The final focused capture group also passed all 16 tests; this is a focused grouping, not 16 additional independent tests. Full and progressive Chrome regressions passed with zero JavaScript errors, using simulated services and synthetic microphone input. The progressive suite checks verified owner labels only for clean `live_audio`, rejection of verified separated stems, preservation of server-authorized owner state after `/respond`, provisional guest continuity, adaptive one/multiple-voice counters and capture during a delayed prior ingestion.
+
+Adaptive-mode tests retain the original mixed-audio guard and mandatory final private comparison. A mode or observation count is a soft cost-planning estimate, not identity proof or a physical headcount. WebSocket and final observations may describe the same take. Tests also cover speculative recall lineage, bounded 60-second cache reuse, sealed-cache restoration only after a fresh owner match, dated-query priority, full clean capture proof, stale receipt/response rejection and new-audio invalidation. An eight-follow-up controller regression retains the historical 85,000-euro amount and 5% condition in model input without increasing the recall count. A new Nairobi topic cannot use the Luxembourg same-dossier shortcut.
+
+### Actual qualification and replay are separate
+
+[The synthetic v20 qualification receipt](essais/pertinence-v20.json) records the exact boundary:
+
+- **Before the cache fix:** two real DeepSeek Flash requests used synthetic audio and mocked native owner identity/personal memory. The retained first reply correctly stated the historical 85,000-euro budget and 5% reserve, distinguishing the current 45,000 euros. The second reply passed its historical-amount assertion, but its exact text was not retained and its condition was not checked: the run stopped at the redundant-read assertion.
+- **After the cache fix:** real Apple ASR, WeSpeaker and overlap detection ran on the two synthetic recordings. No new Flash request was made. The first retained real reply was replayed for both turns through actual model-payload assembly with network access stubbed. Both clean-owner capture assertions passed; fake recall counts were 1 then 1, and both model payloads contained the historical amount and condition. This qualifies routing, payload relevance and cache reuse, not a newly generated post-fix answer.
+- **Native Basira scope:** owner identity and personal recall were mocked throughout this receipt; real Basira reads, writes and purges were zero. There was no physical microphone or playback. Earlier native Basira checks below are separate experiments, not evidence that this v20 probe used production personal memory.
+
+The receipt reports Apple ASR at 160.2 and 155.1 ms for 8.0- and 4.6975-second recordings. Clean overlap detection took 155.4 ms on the first input and 7.9 ms on the second. Valid WeSpeaker observations ranged from 59.4 to 116.6 ms; its one-second observation was invalid. These are component processing times, excluding audio acquisition, cloud response and playback. They do not establish 100–300 ms recall, subsecond human dialogue, an eight-second maximum, human recognition accuracy or physical telephone end-to-end latency.
+
+The remaining sections retain historical validation snapshots. Their test counts, thresholds and latency observations describe their named versions rather than the current full suite.
+
 ## Version 19 · faster guest continuity and natural repetition
 
 The same synthetic two-voice fixture becomes ready at three seconds of captured audio with one-second scans and a three-second rolling window, versus the previous four-second observation. Readiness still requires two coherent independent observations, at least 700 ms of new coverage per observation and two seconds of unique useful speech. Guest classification accepts 0.66 cosine similarity while owner/private matching and canonical learning remain 0.70. Margin, ambiguity, replay and owner-alias protections remain enforced. This is not a calibrated identity probability or a human recognition benchmark.
@@ -30,7 +48,7 @@ An isolated full API probe additionally used actual rolling separation, WeSpeake
 
 The local per-speaker context retains bounded literal quotes and topic words beyond the recent shared transcript. Native shared-call recall runs in parallel and supplies only validated call-scoped evidence when available; the first response does not wait for a cold remote lookup. None of these observations guarantees immediate recognition, intelligibility of very quiet/overlapping speech, three simultaneous voices, Teams capture or a complete subsecond voice response.
 
-## Scope and reproducibility
+## Historical version 7 · scope and reproducibility
 
 This update was tested on the existing Apple Silicon Mac with macOS French speech models, Python 3.14, Chrome, local Kokoro, the official Basira test API and DeepSeek Flash. Real-provider experiments used an isolated synthetic-voice profile, never the owner's voiceprint. The owner's private state was backed up before local deployment and was not replaced.
 

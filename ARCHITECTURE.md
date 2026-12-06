@@ -1,6 +1,16 @@
-# Luma real-time architecture · version 18
+# Luma real-time architecture · version 20
 
 ## Data flow
+
+The adaptive monitor is a bounded cost planner, not an identity authority. In a stable single-voice state, original audio still passes the overlap detector, then a short same-active sentinel checks for change. The final private decision always compares known competitors. Positive overlap, a different voice or an explicit handoff invalidates speculative private previews. A confirmed overlap earlier in a take cannot be erased by a later clean tail.
+
+Monitor modes are `discovering`, `single`, `switching` and `multiple`. Counts describe observed voice hypotheses, not people physically present. WebSocket and final observations of one take can both contribute to this soft stability estimate; its observation count is not evidence of independent recordings. It cannot grant private access or replace the final comparison. The separate fragment bank deduplicates original-time speech coverage before accumulating temporary references.
+
+Owner personal recall runs concurrently with incoming ASR only after a clean owner preview tied to the current call, profile and voice epoch. The cache is bounded by topic, profile, epoch and time; an unknown turn sees only shared context. A completed clean long capture can establish its own native/local proof. Its later response revalidates the captured profile, epoch, heard revision and audio revision before model invocation and after awaits. Starting new audio also invalidates private response-cache replay. Historical queries use dated native recall, while ordinary continuations use targeted quick reads or the retained cache.
+
+The cache holds at most eight entries with a 60-second lifetime. A handoff or uncertain take seals usable owner context without exposing it in a guest prompt; a fresh matching owner sample can restore that context. Same-dossier follow-ups require an actual recent topic anchor, not merely words such as “amount” or “condition”. Explicit past/date markers and topic changes take precedence. Quick-query preparation excludes recall-control wording so an ordinary continuation does not silently select the historical/deep route.
+
+`/api/listen` ingests bounded speech without invoking Flash. Clean speech proven to be the owner can populate the personal journal and start scoped recall; separated or unassigned speech remains shared and unverified. `/api/respond` uses the latest still-valid capture proof for an owner response, otherwise shared context. It uses actual captured words rather than inserting a fictional user instruction into the private journal. A cached receipt for old owner audio cannot reauthorize a newer guest turn; a new WebSocket take also invalidates current response authority.
 
 ```mermaid
 flowchart LR
@@ -33,7 +43,7 @@ flowchart LR
   Docs --> Model
   Business --> Model
   Model --> Parser[Incremental spoken JSON field]
-  Parser --> TTS[Warm Kokoro + prefetch]
+  Parser --> TTS[Cartesia PCM / optional Kokoro WAV]
   TTS --> Audio[Scheduled AudioContext buffers]
   VAD --> Cancel[Cancel obsolete turn + queued audio]
   Model --> Queue[Private SQLite durable outbox]
@@ -49,6 +59,8 @@ The call language is separate from identity and historical evidence. Only curren
 
 Incoming analysis has one active background scan per call. Finalized long-speech chunks are ingested without invoking the language model; replies wait for prior ingestions. Local per-speaker threads are immediate. Optional native shared-call writes and recalls run separately, with bounded queues and actual confirmation counts; a cold recall does not block the first answer. Cloud access expiry and remote deletion are distinct, and explicit purge failures remain visible. This path supports two voices on one local microphone; it provides no Teams connector or multi-source meeting capture.
 
+Positive overlap never authorizes raw mixed ASR as owner speech. When analysis is uncertain but reports zero overlap, sufficient speech and no earlier positive overlap in that take, intelligible words may enter only the unassigned shared thread. This keeps useful dialogue without turning uncertainty into owner proof. Unavailable or unusable audio asks naturally for repetition; technical reasons stay in supervision.
+
 ## Existing components retained
 
 The local ring/answer/callback flow, microphone permissions and recovery, Apple offline file-STT fallback, warm Kokoro process, six prosody styles, echo cancellation, Basira voice enrolment/deletion, SDK pin, evidence validator and durable opinion projection were retained. This is an incremental update rather than a replacement application.
@@ -57,7 +69,7 @@ The local ring/answer/callback flow, microphone permissions and recovery, Apple 
 
 `temps_reel.py` supplies turn-local event contexts, routing and bounded metrics. `serveur.py` owns one active call. Each utterance has its own ID; a speaker epoch invalidates prior private state. Audio input, speculative speaker checks, memory prefetch and independent research can overlap. A slow research branch has a separate deadline. The dialogue lock prevents two completed utterances from modifying the same call simultaneously; it does not stop audio capture or barge-in.
 
-`audio_flux.py` frames PCM into `transcrire_flux`, compiled from `transcrire_flux.swift`. French SpeechAnalyzer emits volatile results before the utterance ends. The final transcript is reused by the HTTP streaming dialogue; file transcription remains a real fallback. Audio is bounded to 22 seconds per socket, sockets to 25 seconds, and partial-result futures to five per call.
+`audio_flux.py` frames PCM into `transcrire_flux`, compiled from `transcrire_flux.swift`. Installed Apple engines emit volatile results before the utterance ends. The final transcript is reused by the HTTP streaming dialogue; file transcription remains a real fallback. Socket duration and accumulated PCM are bounded to 25 seconds, with five retained partial-result futures per call. Browser ingestion normally cuts continuous speech at eight seconds; a separator input is limited to 12 seconds without truncation.
 
 The response transport is SSE. Context variables attach provider events to the right turn, including child tasks. HTTP streaming cancellation and `/api/interrupt` cancel old work. Explicit synthesis task registration prevents an interrupted phrase from remaining in the active TTS queue. Capture continues while synthesized speech plays.
 
@@ -96,6 +108,10 @@ Supervision buffers are bounded in RAM. Text events are filtered to the active c
 - `temps_reel.py`, `audio_flux.py`, `transcrire_flux.swift`, `recherche.py`: orchestration primitives, local streaming STT and read-only specialists.
 - `lancer.py`, launcher scripts, setup files: version-aware deployment and standalone setup.
 - `test_temps_reel.py`, `test_memoire.py`, `test_serveur.py`, `tests_ui/parcours.cjs`: acceptance and regression coverage.
+
+## Historical component notes
+
+The versioned sections below record earlier behavior and measurements. Current v20 scope, overlap handling, thresholds and cache/proof rules above take precedence over superseded implementation descriptions.
 
 ## Version 8 additions
 

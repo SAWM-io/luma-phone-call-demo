@@ -17,6 +17,7 @@ import httpx
 from datetime import datetime, time as datetime_time, timedelta
 from zoneinfo import ZoneInfo
 from temps_reel import MemoryRouter
+from contexte_appel import historical_request
 
 SDK_SHA = "2a49eb7c2af6a4e47ff29ba22a7f1bc48364f389209f1b983a02cce5bef30162"
 KIT = Path("output/basira-rapide-20261204/deploiement-mini-gh-r1/site/basira_client.py")
@@ -485,7 +486,8 @@ class Memoire:
         # The local journal supplies the latest turns while Cloud ingestion catches up.
         resuming=query.startswith('[REPRISE_APPEL]')
         query=query.removeprefix('[REPRISE_APPEL]').strip()
-        history_query=resuming or MemoryRouter.explicit(query.split('Demande :',1)[-1])
+        request=query.split('Demande :',1)[-1]
+        history_query=resuming or MemoryRouter.explicit(request) or historical_request(request)
         historical=re.search(r"\b(?:au|avant|flashback|savait le)\s+(20\d{2}-\d{2}-\d{2})\b",query,re.I)
         cutoff=None
         if historical:

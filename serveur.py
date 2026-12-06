@@ -36,8 +36,9 @@ from continuite_vocale import ContinuiteVocale
 from interlocuteurs import Monde, MondesAppel
 from accumulation_voix import VoiceAccumulator
 from suivi_voix import comparer, resemblance
-from contexte_appel import FilAppel
+from contexte_appel import FilAppel, historical_request
 from trace_appel import TraceAppel
+from conversation_monitor import ConversationMonitor, handoff_cue
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_STATE = Path.home() / "Library/Application Support/SAWM/Appel local"
@@ -115,6 +116,13 @@ class Call:
     waiting_line: str | None = None
     turn_id: str | None = None
     recall_context: dict | None = None
+    recall_context_at: float = 0.0
+    personal_cache: dict = field(default_factory=dict)
+    personal_reads: dict = field(default_factory=dict)
+    safe_owner_preview: dict = field(default_factory=dict)
+    live_partial: dict = field(default_factory=dict)
+    personal_read_status: str = 'idle'
+    personal_error_at: float = 0.0
     recall_subject: str = ""
     turns_since_recall: int = 0
     frozen: bool = False
@@ -139,6 +147,11 @@ class Call:
     overlap_state: dict = field(default_factory=dict)
     overlap_inputs: dict = field(default_factory=dict)
     voice_bank: VoiceAccumulator = field(default_factory=VoiceAccumulator)
+    monitor: ConversationMonitor = field(default_factory=ConversationMonitor)
+    heard_revision: int = 0
+    owner_capture_proof: dict = field(default_factory=dict)
+    response_owner_proofs: dict = field(default_factory=dict)
+    audio_revision: int = 0
     live_sessions: dict = field(default_factory=dict)
     live_scan: asyncio.Task | None = None
     live_cache: dict = field(default_factory=dict)
@@ -392,6 +405,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     def bind_call_memory(c):
         def heard(row):
+            if row.get('role')=='user':c.heard_revision+=1
             row={**row,'sequence':c.shared_sequence_offset+row['sequence']}
             c.shared_sequence=max(c.shared_sequence,row['sequence'])
             if call_memory is None or not call_memory_ready:return
@@ -647,7 +661,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     @app.get("/api/ligne")
     async def line():
-        return {"service":"sawm-appel-vocal-local","version":19}
+        return {"service":"sawm-appel-vocal-local","version":20}
 
     @app.get("/api/status")
     async def status():
@@ -694,6 +708,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             if c.live_scan:c.live_scan.cancel()
             c.live_scan=None;c.live_sessions.clear();c.live_cache.clear();c.live_progress.clear();c.voice_bank.clear();c.live_clock_ms=0
             c.shared_inputs.clear();c.listen_cache.clear();c.response_cache.clear()
+            cancel_personal_reads(c);c.personal_cache.clear();c.live_partial.clear();c.recall_context_at=0
             for task in list(c.call_memory_reads.values()):task.cancel()
             c.call_memory_reads.clear();c.call_memory_cache.clear()
             if c.resume_read: c.resume_read.cancel()
@@ -702,6 +717,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             c.voice_anchor=None
             c.owner_references.clear();c.voice_tracking.clear()
             c.owner_profile=''
+            c.owner_capture_proof.clear();c.response_owner_proofs.clear();c.monitor.reset()
             c.fil.clear();c.private_snapshot.clear()
             c.streamed_turns.clear()
             c.voice_takes.clear();c.speaker_updates.clear()
@@ -777,16 +793,109 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     async def resume_context(c, profile, query, tid=None):
         source_epoch=c.epoch
+        source_subject=getattr(asyncio.current_task(),'personal_subject',c.read_subject)
+        source_kind=getattr(asyncio.current_task(),'personal_kind','quick')
         def current():
             return (call is c and c.phase != "termine" and c.identity == "owner"
-                    and c.profile == profile and c.resume_read is asyncio.current_task()
-                    and time.monotonic()-c.read_started <= LATE_RECALL_SECONDS)
+                    and c.profile == c.owner_profile == profile and c.epoch==source_epoch
+                    and (c.resume_read is asyncio.current_task() or asyncio.current_task() in c.personal_reads.values()))
         # Reads use a validated profile snapshot and never queue behind cloud writes.
         if not current(): return None,None
         begun=time.perf_counter()
-        result = await read_context(query)
+        try:result = await asyncio.wait_for(read_context(query),20)
+        except TimeoutError:result=(None,None)
         elapsed(c,tid,'memory_backend_ms',begun,epoch=source_epoch,sources_count=len((result[0] or {}).get('sources',[])))
-        return result if current() else (None,None)
+        if not current():return None,None
+        if result[0] is not None:
+            remember_personal_context(c,result[0],source_subject,kind=source_kind)
+            c.personal_read_status='ready'
+        else:c.personal_read_status='unavailable';c.personal_error_at=time.monotonic()
+        return result
+
+    def personal_topic(text):
+        return ' '.join(sorted(set(MemoryRouter.terms(text))))[:240] or 'current context'
+
+    def quick_personal_query(text):
+        # A continuity phrase must not silently choose the historical/deep SDK route.
+        terms=[word for word in MemoryRouter.terms(text) if not MemoryRouter.explicit(word) and not historical_request(word)]
+        return ' '.join(dict.fromkeys(terms))[:1500] or 'contexte utile projets contraintes preferences'
+
+    def remember_personal_context(c,context,subject,*,kind='quick',at=None):
+        if not c.profile or c.profile!=c.owner_profile:return
+        topic=personal_topic(subject) if kind=='quick' else simple(subject)[:240]
+        key=(c.profile,c.epoch,kind,topic)
+        c.personal_cache[key]={'context':context,'subject':subject,'at':time.monotonic() if at is None else at}
+        while len(c.personal_cache)>8:c.personal_cache.pop(next(iter(c.personal_cache)))
+
+    def cached_personal_context(c,subject,*,followup=False,for_model=True):
+        if not(c.identity=='owner' and c.profile and c.profile==c.owner_profile):return None
+        if for_model and not c.verified_turn:return None
+        now=time.monotonic()
+        for key,row in list(c.personal_cache.items()):
+            if now-row['at']>=60:c.personal_cache.pop(key,None)
+        if (followup and c.recall_context is not None and c.recall_context_at
+                and now-c.recall_context_at<60):return c.recall_context,c.recall_subject,c.recall_context_at
+        candidates=[row for key,row in c.personal_cache.items() if key[:2]==(c.profile,c.epoch)
+                    and key[2]=='quick' and (followup or key[-1]=='current context' or MemoryRouter.compatible(row['subject'],subject))]
+        if candidates:
+            row=max(candidates,key=lambda row:row['at'])
+            return row['context'],row['subject'],row['at']
+        return None
+
+    def invalidate_personal_preview(c,tid=None):
+        if tid is None:c.safe_owner_preview.clear()
+        else:c.safe_owner_preview.pop(tid,None)
+        for key,task in list(c.personal_reads.items()):
+            preview=getattr(task,'personal_preview_tid',None)
+            if preview is not None and (tid is None or preview==tid):
+                task.cancel();c.personal_reads.pop(key,None)
+                if c.resume_read is task:c.resume_read=None
+
+    def cancel_personal_reads(c):
+        for task in tuple(c.personal_reads.values()):task.cancel()
+        c.personal_reads.clear()
+        if c.resume_read:c.resume_read.cancel()
+        c.resume_read=None;c.safe_owner_preview.clear();c.personal_read_status='idle'
+
+    def queue_personal_read(c,tid,text,*,kind='quick',force=False):
+        if not(c.identity=='owner' and c.profile and c.profile==c.owner_profile):return None
+        if not force and c.personal_error_at and time.monotonic()-c.personal_error_at<2:return None
+        topic=personal_topic(text) if kind=='quick' else simple(text)[:240]
+        key=(c.profile,c.epoch,kind,topic)
+        for old,task in list(c.personal_reads.items()):
+            if task.done():c.personal_reads.pop(old,None)
+        for old,task in c.personal_reads.items():
+            if old[:3]==key[:3] and (old==key or kind=='quick' and (old[-1]=='current context' or MemoryRouter.compatible(old[-1],topic))):
+                return task
+        if not force and kind=='quick' and cached_personal_context(c,text,for_model=False):return None
+        if len(c.personal_reads)>=2:
+            if not force:return None
+            old=next(iter(c.personal_reads));c.personal_reads.pop(old).cancel()
+        query=quick_personal_query(text) if kind=='quick' else ('[REPRISE_APPEL] '+text if kind=='resume' else MemoryRouter.query(text))
+        task=asyncio.create_task(resume_context(c,c.profile,query,tid))
+        task.personal_subject=text;task.personal_kind=kind
+        c.personal_reads[key]=task;c.personal_read_status='pending'
+        background_reads.add(task)
+        def finished(done):
+            if c.personal_reads.get(key) is done:c.personal_reads.pop(key,None)
+            finished_read(done)
+        task.add_done_callback(finished)
+        trace.event('memory.prefetch',call_id=c.id,turn_id=tid,epoch=c.epoch,prefetch=True,method='native')
+        return task
+
+    def start_personal_prefetch(c,tid,text):
+        """SYNC: a fresh clean owner preview may start a read, never model exposure."""
+        proof=c.safe_owner_preview.get(tid) or {}
+        if (not isinstance(text,str) or len(text.split())<3 or c.identity!='owner'
+                or not c.profile or c.profile!=c.owner_profile or proof.get('profile')!=c.profile
+                or proof.get('epoch')!=c.epoch or proof.get('candidate')!='owner' or proof.get('clean') is not True
+                or type(proof.get('at')) not in (int,float) or not 0<=time.monotonic()-proof['at']<=5):return False
+        if cached_personal_context(c,text,for_model=False):return False
+        task=queue_personal_read(c,tid,text)
+        if task is None:return False
+        task.personal_preview_tid=tid
+        c.resume_read=task;c.read_subject=text;c.read_started=time.monotonic()
+        return True
 
     def finished_read(task):
         background_reads.discard(task)
@@ -797,12 +906,14 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         waited=time.perf_counter()
         c.phase = "rappel_memoire"
         profile = c.profile
-        if c.resume_read is None:
-            c.read_subject = subject
-            c.read_started = time.monotonic()
-            c.resume_read = asyncio.create_task(resume_context(c, profile, query,c.turn_id))
-            background_reads.add(c.resume_read)
-            c.resume_read.add_done_callback(finished_read)
+        lookup_text=query if not MemoryRouter.terms(subject) else subject
+        c.read_subject=lookup_text;c.read_started=time.monotonic()
+        historical=historical_request(subject)
+        if not historical:
+            cached=cached_personal_context(c,lookup_text)
+            if cached:return cached[0],0
+        c.resume_read=queue_personal_read(c,c.turn_id,lookup_text,kind='history' if historical else 'quick',force=historical)
+        if c.resume_read is None:return None,None
         try:
             budget=setting('LUMA_HISTORY_DEADLINE',4.0) if MemoryRouter.explicit(subject) else RECALL_WAIT_SECONDS
             result = await asyncio.wait_for(asyncio.shield(c.resume_read), budget)
@@ -933,9 +1044,14 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     if resemblance(vector,c.owner_references)<.995:
                         c.owner_references=[c.owner_references[0],*(c.owner_references[1:]+[vector])[-3:]]
                     for world in c.worlds.guests.values():
-                        # Merge reference provenance, never histories or current identity:
-                        # only exact native-verified audio can mark a temporary owner alias.
-                        if payload and payload in world.sample:world.owner_reference=True
+                        # A later owner fragment inside a guest's accumulated PCM
+                        # does not prove that guest's original canonical is owner.
+                        if (resemblance(vector,[world.anchor]) or 0)>=.995:
+                            world.owner_reference=True
+                        elif world.anchor is not None:
+                            world.anchors=[world.anchor,*[ref for ref in world.anchors[1:]
+                                if (resemblance(vector,[ref]) or 0)<.995]]
+                    c.voice_bank.forget_owner_reference(vector)
                     if overlap is not None:live_candidates(c)
         c.anchor_task=asyncio.create_task(bind())
         background_reads.add(c.anchor_task);c.anchor_task.add_done_callback(finished_read)
@@ -979,7 +1095,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
     def guest(c, name, declared=False, vector=None, conflict=False):
         if c.identity=='owner' and c.profile:
             c.private_snapshot={'profile':c.profile,'context':c.recall_context,
-                'subject':c.recall_subject,'turns':c.turns_since_recall,'at':time.monotonic()}
+                'subject':c.recall_subject,'turns':c.turns_since_recall,'at':time.monotonic(),
+                'context_at':c.recall_context_at}
+        cancel_personal_reads(c)
         c.worlds.save(c.current)
         previous=c.worlds.active
         world=c.worlds.guest(vector if vector is not None else c.latest_vector,name,conflict,
@@ -1062,9 +1180,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             c.resume_read=None;c.recall_context=None;c.read_subject='';c.recall_subject=''
             c.cache.clear();c.current.clear()
             cached=c.private_snapshot
-            if cached.get('profile')==profile and time.monotonic()-cached.get('at',0)<60 and cached.get('turns',4)<4:
+            if cached.get('profile')==profile and time.monotonic()-cached.get('context_at',cached.get('at',0))<60:
                 c.recall_context=cached.get('context');c.recall_subject=cached.get('subject','')
                 c.turns_since_recall=cached.get('turns',0)
+                c.recall_context_at=cached.get('context_at',cached.get('at',0))
                 trace.event('memory.cache',call_id=c.id,epoch=c.epoch,cache_hit=True,method='local')
         c.worlds.active='owner';c.owner_profile=c.profile=profile
         c.identity='owner';c.name=None;c.declared_other=False;c.verified_turn=True
@@ -1072,6 +1191,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         journal.bind(profile)
         c.recognition='basira' if remote else 'local_owner'
         if remote:c.last_remote_voice=time.monotonic()
+        if changed and c.recall_context is not None:
+            remember_personal_context(c,c.recall_context,c.recall_subject,at=c.recall_context_at)
         c.resume_due=c.resume_due or changed
         emit('speaker',state='known',identity='owner',name=c.contact,method=c.recognition,score=c.voice_score)
         return True
@@ -1141,7 +1262,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         # Reserve a logical original-sample timeline slot for each utterance.
         # Its offsets are shared by WS windows and that exact HTTP final take;
         # these are audio coordinates, never a wall-clock duration claim.
-        session={'token':secrets.token_hex(12),'samples':0,'cancelled':False,'base_ms':c.live_clock_ms}
+        c.owner_capture_proof.clear()
+        c.audio_revision+=1
+        session={'token':secrets.token_hex(12),'samples':0,'cancelled':False,'base_ms':c.live_clock_ms,'had_overlap':False,
+                 'audio_revision':c.audio_revision}
         c.live_clock_ms+=30000;c.live_sessions[tid]=session
         while len(c.live_sessions)>8:c.live_sessions.pop(next(iter(c.live_sessions)))
         return session
@@ -1175,7 +1299,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 world.anchors=list(refs[:4])
                 if update.get('name'):world.name=update['name']
 
-    async def accumulate_live(c,tid,tracks,start_ms,end_ms,quality,vectors=None,token=None):
+    async def accumulate_live(c,tid,tracks,start_ms,end_ms,quality,vectors=None,token=None,promote=True):
         intervals=[speech_intervals(track,start_ms) for track in tracks]
         voiced=[sum(last-first for first,last in ranges) for ranges in intervals]
         if vectors is None:
@@ -1193,14 +1317,43 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                for track,vector,duration,ranges in zip(tracks,vectors,voiced,intervals)]
         if len(items)==2:updates=c.voice_bank.observe_pair(items,turn_id=tid,start_ms=start_ms,end_ms=end_ms)
         else:updates=c.voice_bank.observe_single(items[0],turn_id=tid,start_ms=start_ms,end_ms=end_ms)
-        retain_live_guests(c,updates)
+        if promote:retain_live_guests(c,updates)
         return vectors,updates
+
+    async def inspect_audio(c,tid,payload):
+        plan=c.monitor.plan(c.id,c.worlds.active)
+        light=plan['mode']=='single'
+        result=await overlap.analyser(payload,separate=not light)
+        if not isinstance(result,dict):return {'status':'unavailable'}
+        status=result.get('status')
+        c.monitor.observe_raw(c.id,status,c.worlds.active)
+        if status=='overlap':
+            session=c.live_sessions.get(tid)
+            if session:session['had_overlap']=True
+            invalidate_personal_preview(c,tid)
+            if light:
+                result=await overlap.analyser(payload,separate=True)
+                if not isinstance(result,dict) or result.get('status')!='overlap':
+                    return {'status':'uncertain','reason':'overlap_not_reproduced'}
+        elif status!='clean':invalidate_personal_preview(c,tid)
+        return result
+
+    def monitor_heard(c,tid,text,*,clean=False,voiced_ms=0,native=False):
+        candidate='owner' if c.verified_turn and c.identity=='owner' else c.worlds.active
+        world=c.worlds.guests.get(candidate)
+        confident=bool(c.verified_turn or c.latest_vector is not None and world and world.anchor is not None)
+        before=c.monitor.plan(c.id,c.worlds.active)
+        c.monitor.observe(c.id,c.worlds.active,overlap_status='clean' if clean else 'uncertain',
+            candidate_sid=candidate,voice_decision='same' if candidate==before['active_sid'] else 'different',
+            confident=confident,heard=text,voiced_ms=voiced_ms,observation_id=tid,
+            native_verified=native)
+        if handoff_cue(text):invalidate_personal_preview(c)
 
     def schedule_live(c,tid,token,payload,start_ms,ws):
         if c.live_scan and not c.live_scan.done():return False
         async def scan():
             try:
-                async with asyncio.timeout(9):analysis=await overlap.analyser(payload,separate=True)
+                async with asyncio.timeout(9):analysis=await inspect_audio(c,tid,payload)
                 if not live_valid(c,tid,token) or not isinstance(analysis,dict):return
                 state=analysis.get('status');tracks=analysis.get('tracks');quality=None
                 if (state=='overlap' and isinstance(tracks,(list,tuple)) and len(tracks)==2 and
@@ -1209,8 +1362,45 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 elif state=='clean':tracks=[payload];quality='clean'
                 else:tracks=[]
                 vectors=[];updates=[]
-                if tracks:
+                if state=='clean' and tracks:
+                    before=c.monitor.plan(c.id,c.worlds.active)
+                    prior_session=c.live_sessions.get(tid) or {}
+                    watch=payload[-32000:] if before['mode']=='single' or prior_session.get('had_voice_change') else payload
+                    clip,frames=useful_speech(watch)
+                    vector=await observe_voice(c,clip,tid) if frames>=35 else None
+                    if not live_valid(c,tid,token):return
+                    scored=track_voice(c,vector,tid,True);candidate=scored['candidate']
+                    active_refs=(c.owner_references or ([c.voice_anchor] if c.voice_anchor else [])) if before['active_sid']=='owner' else []
+                    active_world=c.worlds.guests.get(before['active_sid'])
+                    if active_world:active_refs=active_world.anchors or [active_world.anchor]
+                    active_score=resemblance(vector,active_refs)
+                    changed=bool(before['active_sid'] and (candidate and candidate!=before['active_sid']
+                                 or active_score is not None and active_score<=.38))
+                    if changed:
+                        session=c.live_sessions.get(tid)
+                        if session:session['had_voice_change']=True
+                    c.monitor.observe(c.id,c.worlds.active,overlap_status='clean',candidate_sid=candidate,
+                        voice_decision='same' if candidate==before['active_sid'] else 'different' if candidate else 'unknown',
+                        confident=bool(candidate),voiced_ms=frames*20,
+                        observation_id=tid+':'+hashlib.sha256(payload).hexdigest()[:20])
+                    session=c.live_sessions.get(tid) or {}
+                    if (candidate=='owner' and c.identity=='owner' and c.profile==c.owner_profile
+                            and not session.get('had_overlap') and not session.get('handoff_announced') and not session.get('had_voice_change')):
+                        c.safe_owner_preview[tid]={'profile':c.profile,'epoch':c.epoch,'at':time.monotonic(),'candidate':'owner','clean':True}
+                        while len(c.safe_owner_preview)>8:c.safe_owner_preview.pop(next(iter(c.safe_owner_preview)))
+                        start_personal_prefetch(c,tid,c.live_partial.get(tid,''))
+                    else:invalidate_personal_preview(c,tid)
+                    vectors=[vector]
+                    if before['mode']=='single' and candidate==c.worlds.active:
+                        updates=[{'speaker_id':None,'candidate_id':'owner','status':'candidate','ready':False}] if candidate=='owner' else []
+                    else:
+                        watch_start=start_ms+(len(payload)-len(watch))//32
+                        vectors,updates=await accumulate_live(c,tid,[watch],watch_start,start_ms+len(payload)//32,quality,vectors=vectors,token=token,
+                            promote=not(c.identity=='pending' and not c.owner_profile))
+                    if watch is not payload:vectors=None
+                elif tracks:
                     vectors,updates=await accumulate_live(c,tid,tracks,start_ms,start_ms+len(payload)//32,quality,token=token)
+                if tracks:
                     if not live_valid(c,tid,token):return
                 key=(tid,hashlib.sha256(payload).hexdigest())
                 c.live_cache[key]={'analysis':analysis,'vectors':vectors,'updates':updates,'start_ms':start_ms}
@@ -1232,13 +1422,18 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
     def overlap_neutral(c):
         # Preserve trusted clean references, but never carry their authority or
         # personal context into a mixed/separated utterance.
+        if c.identity=='owner' and c.profile==c.owner_profile:
+            c.private_snapshot={'profile':c.profile,'context':c.recall_context,
+                'subject':c.recall_subject,'turns':c.turns_since_recall,'at':time.monotonic(),
+                'context_at':c.recall_context_at}
+        cancel_personal_reads(c)
         c.worlds.save(c.current);c.worlds.active=None
         c.identity='guest';c.name=None;c.profile='';c.verified_turn=False
         c.recognition='overlap';c.epoch+=1;c.guest_introduced=True
         if c.resume_read:c.resume_read.cancel()
         if c.voice_check:c.voice_check.cancel()
         c.resume_read=None;c.voice_check=None;c.resume_due=False
-        c.recall_context=None;c.private_snapshot.clear();c.cache.clear()
+        c.recall_context=None;c.recall_context_at=0;c.cache.clear()
         c.read_subject='';c.recall_subject='';c.turns_since_recall=0
         c.current.clear();c.sample.clear();c.voiced_frames=0;c.frozen=False
         c.voice_prefetch.clear();c.latest_vector=None
@@ -1259,7 +1454,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             analysis={'status':'unavailable','reason':'not_available'}
         else:
             try:
-                async with asyncio.timeout(9):analysis=await overlap.analyser(data,separate=True)
+                async with asyncio.timeout(9):analysis=await inspect_audio(c,req.turn_id,data)
                 if not isinstance(analysis,dict):analysis={'status':'unavailable'}
             except Exception:
                 analysis={'status':'unavailable','reason':'backend_error'}
@@ -1276,6 +1471,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         c.overlap_state=diagnostic
         supervision.event('overlap.analysis',call_id=c.id,turn_id=req.turn_id,epoch=c.epoch,
                           status=state,count=2 if state=='overlap' else 0)
+        if state=='clean' and (session.get('had_overlap') or session.get('had_voice_change')):
+            state='uncertain';diagnostic.update(status=state,reason='earlier_overlap' if session.get('had_overlap') else 'voice_changed_during_take')
         if state=='clean':return None
         digest=hashlib.sha256(data).hexdigest()
         if not c.fil.bind_audio(req.turn_id,digest):
@@ -1289,7 +1486,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                                   'unassigned_guest':False,'overlap':True}
         while len(c.voice_takes)>40:c.voice_takes.pop(next(iter(c.voice_takes)))
         rows=[];heard='';say='';ton='pose'
-        short_neutral=state=='uncertain' and len(data)<32000
+        short_neutral=(state=='uncertain' and (len(data)<32000 or (len(data)<=MAX_SAMPLE and analysis.get('overlap_ms')==0 and analysis.get('speech_ms',0)>=700 and not session.get('had_overlap'))))
         if short_neutral:
             # A brief pickup/answer cannot establish a speaker, but is still
             # useful dialogue. Keep its words exclusively in the live thread.
@@ -1311,7 +1508,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     speaker=SPEAKER.set({'speaker_id':'unknown','verified_name':None,'declared_name':None,
                         'recognition':'uncertain','attribution_tour':'unassigned','memory_scope':'call/shared',
                         'presentation_deja_faite':True,'nom_deja_demande':False,
-                        'verification_vocale':c.voice_tracking,'contexte_partage_appel':list(c.worlds.topics)})
+                        'verification_vocale':c.voice_tracking,'suivi_conversation':c.monitor.snapshot(),'contexte_partage_appel':list(c.worlds.topics)})
                     c.phase='reponse';begun=time.perf_counter();emit('generation.start')
                     try:
                         response=await express(c,req.turn_id,[],heard,[],False,name=None,guest=True,ton_precedent=c.last_tone)
@@ -1384,7 +1581,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             speaker=SPEAKER.set({'speaker_id':'overlap','verified_name':None,'declared_name':None,
                 'recognition':'overlap','attribution_tour':'separated_audio','memory_scope':'call/shared',
                 'presentation_deja_faite':True,'interventions_simultanees':rows,
-                'verification_vocale':c.voice_tracking,'contexte_partage_appel':list(c.worlds.topics)})
+                'verification_vocale':c.voice_tracking,'suivi_conversation':c.monitor.snapshot(),'contexte_partage_appel':list(c.worlds.topics)})
             c.phase='reponse';begun=time.perf_counter();emit('generation.start')
             try:
                 response=await express(c,req.turn_id,[],heard,[],False,name=None,guest=True,ton_precedent=c.last_tone)
@@ -1409,6 +1606,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 'separated_transcripts':rows}
 
     async def dialogue(c, req):
+        c.owner_capture_proof.clear()
         data = pcm(req.audio, 3200)
         if overlap is not None:
             gated=await overlap_dialogue(c,req,data)
@@ -1465,7 +1663,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 'verification_vocale':{**c.voice_tracking,
                     'native_pending':any(not t.done() for t in c.native_checks.values())},
                 'memory_scope':'person/private' if c.identity=='owner' and c.verified_turn else 'call/speaker/temporary',
-                'contexte_partage_appel':list(c.worlds.topics)})
+                'suivi_conversation':c.monitor.snapshot(),'contexte_partage_appel':list(c.worlds.topics)})
             elapsed(c,req.turn_id,'context_build_ms',built_at,context_events_count=len(CALL_CONTEXT.get()))
             begun=time.perf_counter();emit('generation.start')
             try:return await express(c,req.turn_id,history,text,memories,reprise,**opts)
@@ -1504,7 +1702,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             if verdict['decision']=='match' and not conflict:
                 c.voice_score=verdict['score']
                 if await restore_owner(c):accepted=True
-            elif scores['candidate'] in c.worlds.guests and not conflict:
+            elif scores['candidate'] in c.worlds.guests and not conflict and c.voice_anchor is not None:
                 # A separated local guest match keeps its call-local reference and
                 # does not repeat a remote owner comparison on every long sentence.
                 accepted=False
@@ -1600,6 +1798,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 if len(clip)<=MAX_SAMPLE:
                     retain_guest_reference(c,observation,req.turn_id,world,digest,voiced*20)
         apply_late_label(c,req.turn_id)
+        monitor_heard(c,req.turn_id,heard,clean=True,voiced_ms=voiced*20,native=c.recognition=='basira' and c.verified_turn)
         elapsed(c,req.turn_id,'speaker_routing_ms',routing_at)
         emit('speaker',identity='owner' if c.verified_turn else c.identity,
              name=c.contact if c.verified_turn else c.name,speaker_id=c.worlds.active,
@@ -1614,57 +1813,50 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             journal.save(c.profile,c.id,req.turn_id,heard)
             words = simple(heard)
             previous_words = next((turn["content"] for turn in reversed(history) if turn["role"]=="user"), "")
-            # A request for advice can benefit from a prior episode even without "do you remember".
-            # A recent result supplies context for follow-ups; explicit requests always refresh it.
-            refresh_advice = not added and CONSEIL.search(words) and previous_words and (
-                c.recall_context is None or c.turns_since_recall >= 2)
             declined = refus_net(heard)
-            resume = c.resume_due and not declined and not shared_followup
-            memory_request = MemoryRouter.explicit(heard) and not shared_followup
-            if c.resume_read and (time.monotonic()-c.read_started > LATE_RECALL_SECONDS or c.turns_since_recall >= 4):
-                c.resume_read = None
-            if memory_request and c.resume_read and c.resume_read.done() and c.resume_read.result()[0] is None:
-                c.resume_read = None
+            explicit_past=historical_request(heard)
+            if explicit_past:shared_followup=False
+            resume = c.resume_due and not declined
+            memory_request = explicit_past or (MemoryRouter.explicit(heard) and not shared_followup)
+            cached=None if memory_request else cached_personal_context(c,heard,
+                followup=shared_followup or len(set(MemoryRouter.terms(heard)))<3)
             failed_read = False
             if declined:
-                c.resume_read = None
-            elif shared_followup:
-                # The shared spoken context can answer this turn immediately.
-                # Native recall keeps running separately under the verified owner scope.
-                if c.resume_read is None and (c.recall_context is None or c.turns_since_recall>=2):
-                    c.read_subject=words;c.read_started=time.monotonic()
-                    c.resume_read=asyncio.create_task(resume_context(c,c.profile,MemoryRouter.query(heard,previous_words,resume=True),req.turn_id))
-                    background_reads.add(c.resume_read);c.resume_read.add_done_callback(finished_read)
-                    trace.event('memory.prefetch',call_id=c.id,turn_id=req.turn_id,epoch=c.epoch,prefetch=True,method='native')
-                if c.resume_read and c.resume_read.done():
-                    context,ms=c.resume_read.result();c.resume_read=None
-                    c.recall_context=context or {};c.recall_subject=c.read_subject;c.turns_since_recall=0
+                cancel_personal_reads(c)
+            elif cached is not None:
+                c.recall_context,c.recall_subject,c.recall_context_at=cached
+                c.turns_since_recall=0
+                trace.event('memory.cache',call_id=c.id,turn_id=req.turn_id,epoch=c.epoch,cache_hit=True,method='local')
+            elif shared_followup and not memory_request:
+                subject=heard if MemoryRouter.terms(heard) else c.recall_subject or previous_words or heard
+                task=queue_personal_read(c,req.turn_id,subject)
+                if task:c.resume_read=task;c.read_subject=subject;c.read_started=time.monotonic()
+                # Final voice proof is present; shared context answers immediately
+                # while a quick, scoped native read runs independently.
+                ready=cached_personal_context(c,heard,followup=True)
+                if ready:c.recall_context,c.recall_subject,c.recall_context_at=ready
                 trace.event('memory.route',call_id=c.id,turn_id=req.turn_id,epoch=c.epoch,reason='shared_continuation',cache_hit=bool(c.recall_context),prefetch=bool(c.resume_read))
                 supervision.measure('memory_wait_ms',0)
                 trace.event('latency.stage',call_id=c.id,turn_id=req.turn_id,epoch=c.epoch,stage='memory_wait_ms',ms=0,reason='shared_continuation')
-            elif resume or memory_request or refresh_advice or (not added and MemoryRouter.level(heard)!='L1' and
-                    (c.recall_context is None or c.turns_since_recall>=2 or (MemoryRouter.terms(c.recall_subject) and MemoryRouter.terms(heard) and not MemoryRouter.compatible(c.recall_subject,heard)))):
-                query = MemoryRouter.query(heard,previous_words,resume=resume)
-                if refresh_advice and not resume and not memory_request:
-                    query = MemoryRouter.query(heard,previous_words)
-                if c.resume_read and not MemoryRouter.compatible(c.read_subject,words) and (memory_request or MemoryRouter.terms(c.read_subject)):
-                    c.resume_read.cancel();c.resume_read=None
-                context, ms = await retrieve(c, query, words)
+            elif resume or memory_request or (not added and MemoryRouter.level(heard)!='L1'):
+                context, ms = await retrieve(c,MemoryRouter.query(heard,previous_words),heard)
                 failed_read = context is None
-                c.recall_context = context or {}
+                c.recall_context = context
                 c.recall_subject=c.read_subject
+                c.recall_context_at=time.monotonic() if context is not None else 0
                 c.turns_since_recall = 0
             elif c.resume_read and c.resume_read.done():
                 context, ms = c.resume_read.result()
                 c.resume_read = None
                 failed_read = context is None
-                c.recall_context = context or {}
+                c.recall_context = context
                 c.recall_subject=c.read_subject
+                c.recall_context_at=time.monotonic() if context is not None else 0
                 c.turns_since_recall = 0
             elif c.resume_read:
                 failed_read = True
             c.resume_due = False
-            context = dict(c.recall_context or {}) if c.turns_since_recall < 4 else {}
+            context = dict(c.recall_context or {}) if c.recall_context_at and time.monotonic()-c.recall_context_at<60 else {}
             local=journal.recall_local(c.profile,MemoryRouter.query(heard,previous_words))
             # Current turn is already in the journal. Keep it as current speech, not a purported old memory.
             local=[s for s in local if s['heard']!=heard]
@@ -1677,8 +1869,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 sources=sources[:16]
                 context={'sources':sources,'extraits':[s['texte'] for s in sources],
                          'indices':{**context.get('indices',{}),'journal_local':len(unique)}}
-            if failed_read and context.get('sources'):
-                context['indices']={**context.get('indices',{}),'cloud_read':'pending_or_unavailable'}
+            pending_private=any(not task.done() for task in c.personal_reads.values())
+            if pending_private or failed_read:
+                context['indices']={**context.get('indices',{}),'cloud_read':'pending' if pending_private else 'unavailable'}
             c.phase = "reponse"
             if context.get('sources'):
                 emit('memory.result',level=MemoryRouter.level(heard),sources=context['sources'],historical=context.get('indices',{}).get('historique'))
@@ -1780,6 +1973,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         if not c.fil.bind_audio(req.turn_id,digest):raise HTTPException(409,'Cet identifiant de parole est déjà utilisé.')
         async def ingest():
             if req.turn_id in c.listen_cache:return c.listen_cache[req.turn_id]
+            c.owner_capture_proof.clear();c.verified_turn=False
             session=c.live_sessions.get(req.turn_id)
             if session and session.get('cancelled'):raise HTTPException(409,'Cette prise de parole est annulée.')
             cached=c.live_cache.get((req.turn_id,digest))
@@ -1791,7 +1985,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             elif not overlap_status()['available']:analysis={'status':'unavailable'}
             else:
                 try:
-                    async with asyncio.timeout(9):analysis=await overlap.analyser(data,separate=True)
+                    async with asyncio.timeout(9):analysis=await inspect_audio(c,req.turn_id,data)
                     if not isinstance(analysis,dict):analysis={'status':'unavailable'}
                 except Exception:analysis={'status':'unavailable'}
             active(c.id);state=analysis.get('status');tracks=[];rows=[];updates=[]
@@ -1812,8 +2006,41 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 if session.get('cancelled'):raise HTTPException(409,'Cette prise de parole est annulée.')
                 vectors=cached.get('vectors') if cached is not None else None
                 if vectors is not None and len(vectors)!=len(tracks):vectors=None
-                vectors,updates=await accumulate_live(c,req.turn_id,tracks,session['base_ms'],
-                    session['base_ms']+len(data)//32,'separated' if len(tracks)==2 else 'clean',vectors=vectors,token=session['token'])
+                if state=='clean' and session.get('had_voice_change'):
+                    vectors=[None];updates=[{'speaker_id':None,'candidate_id':None,'status':'ambiguous','ready':False}]
+                else:
+                    vectors,updates=await accumulate_live(c,req.turn_id,tracks,session['base_ms'],
+                        session['base_ms']+len(data)//32,'separated' if len(tracks)==2 else 'clean',vectors=vectors,token=session['token'],
+                        promote=not(state=='clean' and not c.voice_anchor))
+                capture_owner=False;capture_native=False
+                if (state=='clean' and len(tracks)==1 and not session.get('had_overlap') and not session.get('had_voice_change')
+                        and not session.get('handoff_announced') and not handoff_cue(texts[0])):
+                    c.latest_vector=vectors[0]
+                    claim=identite_declaree(texts[0],c.contact)
+                    clip,frames=useful_speech(data)
+                    scored=track_voice(c,c.latest_vector,req.turn_id,False)
+                    if claim['decision']!='autre':
+                        if c.owner_profile and scored['candidate']=='owner':
+                            capture_owner=await restore_owner(c)
+                        elif frames>=150 and (not c.voice_anchor or scored['candidate'] not in c.worlds.guests):
+                            try:
+                                profile,_=await asyncio.wait_for(check_sample(c,clip,False),setting('LUMA_VOICE_DEADLINE',2.5))
+                                active(c.id)
+                                if profile:
+                                    capture_owner=await restore_owner(c,remote=True);capture_native=capture_owner
+                                    if capture_owner:anchor(c,clip)
+                            except (ErreurMemoire,TimeoutError):pass
+                    if not capture_owner:
+                        sid=updates[0].get('speaker_id');refs=c.voice_bank.references(sid) if sid else ()
+                        if sid and refs and sid not in c.worlds.guests and len(c.worlds.guests)<8:
+                            c.worlds.guests[sid]=Monde(sid,name=claim.get('prenom'),anchor=refs[0],anchors=list(refs))
+                        if scored['candidate'] in c.worlds.guests or claim['decision']=='autre' and not updates[0].get('speaker_id'):
+                            guest(c,claim.get('prenom'),declared=claim['decision']=='autre',vector=c.latest_vector,
+                                  conflict=claim['decision']=='autre' and scored['candidate']=='owner')
+                        else:
+                            overlap_neutral(c);c.name=claim.get('prenom')
+                else:
+                    overlap_neutral(c)
                 for index,(track,text,update) in enumerate(zip(tracks,texts,updates),1):
                     sid=update.get('speaker_id');candidate=update.get('candidate_id')
                     world=c.worlds.guests.get(candidate)
@@ -1827,19 +2054,36 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     row={'turn_id':child,'speaker_id':sid or 'unknown','name':label,'text':text.strip()[:4000],
                          'recognition':'separated_audio' if len(tracks)==2 else 'live_audio','verified':False,
                          'candidate_id':candidate,'parent_turn_id':req.turn_id,'start_ms':0,'end_ms':len(data)//32}
+                    if capture_owner:
+                        row.update(speaker_id='owner',name=c.contact,verified=True)
+                    elif state=='clean' and c.worlds.active and not sid:
+                        row.update(speaker_id=c.worlds.active,name=c.name or label)
                     rows.append(row)
-                    c.fil.user(child,row['speaker_id'],label,row['text'],verified=False,
+                    followup=c.fil.continues(row['text'])
+                    c.fil.user(child,row['speaker_id'],row['name'],row['text'],verified=row['verified'],
                                source='separated_audio' if len(tracks)==2 else 'live_call')
                     remember_language(c,row['text'])
                     c.worlds.share(row['text'])
-                retain_live_guests(c,updates)
+                    if capture_owner:
+                        journal.save(c.profile,c.id,child,row['text']);wake_writer.set()
+                        c.owner_capture_proof={'profile':c.profile,'epoch':c.epoch,'revision':c.heard_revision,
+                            'turn_id':child,'heard':row['text'],'digest':digest,'followup':followup,
+                            'audio_revision':session['audio_revision']}
+                        if historical_request(row['text']) or cached_personal_context(c,row['text'],followup=followup) is None:
+                            queue_personal_read(c,child,row['text'],kind='history' if historical_request(row['text']) else 'quick')
+                    monitor_heard(c,child,row['text'],clean=state=='clean',voiced_ms=len(track)//32,
+                                  native=capture_native)
+                if not capture_owner:retain_live_guests(c,updates)
+            else:
+                overlap_neutral(c)
             diagnostic={'status':state if state in {'clean','overlap','uncertain','unavailable'} else 'unavailable',
                         'track_count':len(rows),'duration_ms':len(data)//32,'beta':True}
             if len(data)>MAX_SAMPLE:diagnostic['reason']='too_long'
             c.overlap_state=diagnostic
             result={'heard':'\n'.join(row['name']+' : '+row['text'] for row in rows),
                     'separated_transcripts':rows,'voice_progress':updates,'call_context':c.fil.snapshot(),
-                    'speaker_state':'uncertain','identity':c.identity,'memory_write':'temporary','overlap':diagnostic}
+                    'speaker_state':'known' if c.verified_turn else 'uncertain','identity':c.identity,
+                    'memory_write':'queued' if c.verified_turn else 'temporary','overlap':diagnostic}
             c.listen_cache[req.turn_id]=result
             while len(c.listen_cache)>32:c.listen_cache.pop(next(iter(c.listen_cache)))
             supervision.event('audio.ingested',call_id=c.id,turn_id=req.turn_id,epoch=c.epoch,count=len(rows))
@@ -1850,14 +2094,68 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
     async def respond(req:Respond):
         c=active(req.call_id);shared_request(c,req.turn_id,'respond')
         async def answer_shared():
-            if req.turn_id in c.response_cache:return c.response_cache[req.turn_id]
+            def current_proof(proof):
+                return bool(proof and c.owner_capture_proof and c.verified_turn and c.identity=='owner'
+                    and c.profile==c.owner_profile==proof.get('profile') and c.epoch==proof.get('epoch')
+                    and c.heard_revision==proof.get('revision') and c.audio_revision==proof.get('audio_revision')
+                    and c.owner_capture_proof.get('turn_id')==proof.get('turn_id'))
+            def require_proof(proof):
+                active(c.id)
+                if not current_proof(proof):raise HTTPException(409,'La parole a changé. Je vous écoute.')
+            if req.turn_id in c.response_cache:
+                if req.turn_id in c.response_owner_proofs:require_proof(c.response_owner_proofs[req.turn_id])
+                return c.response_cache[req.turn_id]
+            proof=dict(c.owner_capture_proof)
+            owner=current_proof(proof)
+            if owner:
+                heard=proof['heard'];ms=None
+                historical=historical_request(heard)
+                cached=None if historical else cached_personal_context(c,heard,followup=proof.get('followup',False))
+                if historical:
+                    row=c.personal_cache.get((c.profile,c.epoch,'history',simple(heard)[:240]))
+                    if row and time.monotonic()-row['at']<60:cached=(row['context'],row['subject'],row['at'])
+                if cached:context=cached[0] or {}
+                else:
+                    context,ms=await retrieve(c,MemoryRouter.query(heard),heard)
+                    context=context or {}
+                require_proof(proof)
+                c.recall_context=context;c.recall_subject=heard
+                c.recall_context_at=cached[2] if cached else time.monotonic() if context else 0
+                c.turns_since_recall=0
+                local=[row for row in journal.recall_local(c.profile,heard) if row['heard']!=heard]
+                sources=local+list(context.get('sources',[]))
+                excerpts=[row['texte'] for row in sources[:16]]
+                indices={**context.get('indices',{}),'rappel_en_cours':c.personal_read_status=='pending'}
+                shared=CALL_CONTEXT.set(tuple(c.fil.context()));external=EXTERNAL.set(())
+                speaker=SPEAKER.set({'speaker_id':'owner','verified_name':c.contact,'declared_name':None,
+                    'recognition':c.recognition,'attribution_tour':'owner_verified','memory_scope':'person/private',
+                    'verification_vocale':c.voice_tracking,'suivi_conversation':c.monitor.snapshot(),
+                    'contexte_partage_appel':list(c.worlds.topics)})
+                try:
+                    response=await express(c,req.turn_id,journal.history(c.profile),heard,excerpts,False,
+                        name=c.contact,guest=False,indices=indices,ton_precedent=c.last_tone)
+                finally:
+                    CALL_CONTEXT.reset(shared);EXTERNAL.reset(external);SPEAKER.reset(speaker)
+                require_proof(proof)
+                journal.save(c.profile,c.id,proof['turn_id'],heard,response.texte,ms);wake_writer.set()
+                c.last_tone=response.ton
+                result={'heard':'','say':response.texte,'ton':response.ton,'identity':'owner','enrolled_now':False,
+                    'recall_ms':ms,'segment_id':c.fil.propose(req.turn_id,response.texte),'call_context':c.fil.snapshot(),
+                    'voice_tracking':c.voice_tracking,'speaker_state':'known','memory_write':'queued',
+                    'speaker_id':'owner','speaker_name':c.contact,'recognition':c.recognition,
+                    'speaker_scope':'person/private','separated_transcripts':[]}
+                c.response_cache[req.turn_id]=result
+                c.response_owner_proofs[req.turn_id]=proof
+                while len(c.response_cache)>32:
+                    old=next(iter(c.response_cache));c.response_cache.pop(old);c.response_owner_proofs.pop(old,None)
+                return result
             context=c.fil.context();say='Je vous écoute, que souhaitez-vous reprendre ?';ton='pose'
             if any(row['role']=='user' for row in context):
                 shared=CALL_CONTEXT.set(tuple(context));external=EXTERNAL.set(())
                 speaker=SPEAKER.set({'speaker_id':'unknown','verified_name':None,'declared_name':None,
                     'recognition':'unassigned','attribution_tour':'unassigned','memory_scope':'call/shared',
                     'presentation_deja_faite':True,'nom_deja_demande':False,
-                    'contexte_partage_appel':list(c.worlds.topics)})
+                    'suivi_conversation':c.monitor.snapshot(),'contexte_partage_appel':list(c.worlds.topics)})
                 c.phase='reponse';begun=time.perf_counter()
                 try:
                     response=await express(c,req.turn_id,[],"Répondez aux dernières interventions entendues dans cet appel, en tenant compte de leurs attributions et des questions encore ouvertes.",
@@ -2123,6 +2421,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         out['live_speakers']={'participants':call.voice_bank.view(),'progress':call.live_progress,
                               'analysing':bool(call.live_scan and not call.live_scan.done())} if call else {}
         out['voice_progress']=list(call.live_progress) if call else []
+        out['conversation_monitor']=call.monitor.snapshot() if call else {}
         out['trace']=trace.snapshot(call.id) if call else []
         out['trace_write_failures']=trace.write_failures
         out['call_context']=call.fil.snapshot() if call else {}
@@ -2228,12 +2527,13 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 await ws.send_json({'type':'transcript','text':text,'final':final})
                 supervision.event('stt.final' if final else 'stt.partial',call_id=c.id,turn_id=tid,epoch=c.epoch,text=text)
                 # Anticipation is held inside this profile and never reaches the model before voice verification.
-                if overlap is None and c.identity=='owner' and len(text.split())>=5 and not c.resume_read and time.monotonic()-last_prefetch>2:
+                c.live_partial[tid]=text[:1500]
+                while len(c.live_partial)>8:c.live_partial.pop(next(iter(c.live_partial)))
+                if handoff_cue(text):
+                    session['handoff_announced']=True
+                    c.monitor.announce(c.id,text,c.worlds.active);invalidate_personal_preview(c)
+                if time.monotonic()-last_prefetch>1 and start_personal_prefetch(c,tid,text):
                     last_prefetch=time.monotonic()
-                    c.read_subject=simple(text);c.read_started=time.monotonic()
-                    c.resume_read=asyncio.create_task(resume_context(c,c.profile,text,tid))
-                    background_reads.add(c.resume_read);c.resume_read.add_done_callback(finished_read)
-                    supervision.event('memory.prefetch',call_id=c.id,turn_id=tid,epoch=c.epoch,level=MemoryRouter.level(text))
             language_token=CALL_LANGUAGE.set(c.language)
             try:
                 helper=TranscriptionFlux(partial);await helper.start()
@@ -2243,7 +2543,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     msg=await ws.receive()
                     if msg['type']=='websocket.disconnect': break
                     if msg.get('bytes') is not None:
-                        if c.epoch!=epoch: break
+                        if call is not c or c.phase=='termine' or session.get('cancelled'):break
+                        if c.epoch!=epoch:
+                            invalidate_personal_preview(c,tid);epoch=c.epoch
                         if len(stream_audio)+len(msg['bytes'])>800000:break
                         await helper.feed(msg['bytes'])
                         stream_audio.extend(msg['bytes'])

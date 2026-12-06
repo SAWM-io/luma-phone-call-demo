@@ -24,6 +24,13 @@ _PAST = re.compile(
     r"hier|avant-hier|autre appel|ancien\w* (?:appels?|dialogues?|echanges?|conversations?)|"
     r"(?:dernier\w*|precedent\w*) (?:appels?|dialogues?|echanges?|conversations?)|"
     r"derniere fois|(?:semaine|mois|annee) derniere?|"
+    r"il y a (?:(?:environ|pres de|plus de|moins de) )?"
+    r"(?:\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|quelques|plusieurs) "
+    r"(?:jours?|semaines?|mois|ans?|annees?)|"
+    r"(?:(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|few|several) )?"
+    r"(?:days?|weeks?|months?|years?) ago|"
+    r"(?:last|previous|past) (?:(?:\d+|few|several|one|two|three) )?(?:days?|weeks?|months?|years?)|"
+    r"earlier this (?:week|month|year)|"
     r"a l'epoque|avant cet appel)\b"
 )
 _CALENDAR = re.compile(
@@ -44,12 +51,18 @@ _ACK = re.compile(
 )
 _REFERENCE = re.compile(
     r"\b(?:on (?:parlait|discutait|en etait)|repren\w*|je continue|continuons|"
-    r"la suite|ce (?:point|dossier|sujet|choix|qu')|cette (?:date|question|idee)|"
+    r"la suite|ce (?:meme )?(?:point|dossier|sujet|projet|choix|qu')|"
+    r"(?:(?:the|this) )?same (?:case|project|topic|matter)|cette (?:date|question|idee)|"
     r"cet (?:element|echange)|prochaine etape|(?:il|elle) (?:disait|proposait|vient de)|"
     r"(?:il|elle) (?:a|avait) (?:dit|propose|demande|parle)|"
     r"l'(?:autre|invite|interlocuteur|individu)|"
     r"(?:qu'a|qu'avait|qu'est-ce qu'il|qu'est-ce qu'elle)|et pour|donc)\b"
 )
+_SCOPED_REFERENCE = re.compile(r"\b(?:ce (?:meme )?(?:dossier|sujet|projet|point)|"
+                               r"(?:(?:the|this) )?same (?:case|project|topic|matter))\b")
+_REFERENCE_ATTRIBUTES = set('meme same case project topic matter projet pour for this the that and its '
+    'give tell again please amount condition associated associe associee associes associees '
+    'montant budget redonne redonnez redonner precise preciser retrouve'.split())
 _STOP = set("a au aux avec ce ces cet cette de des du dans en et est le la les l un une d "
             "mon ma mes ton ta tes son sa ses notre nos votre vos leur leurs je tu il elle on nous "
             "vous ils elles me te se moi toi qui que quoi quel quelle quels quelles dont ou comme "
@@ -65,6 +78,15 @@ _STOP = set("a au aux avec ce ces cet cette de des du dans en et est le la les l
 
 def _terms(text):
     return {w for w in re.findall(r"[^\W\d_]+", _normal(text)) if len(w) > 2 and w not in _STOP}
+
+
+def historical_request(text):
+    """Explicit past/old-episode wording, independent of shared topic overlap.
+
+    A bare calendar date may instead be a future appointment. Keep that existing
+    conservative continuation guard separate from a request for old episodes.
+    """
+    return isinstance(text,str) and bool(_PAST.search(_normal(text.strip()[:2000])))
 
 
 @dataclass
@@ -319,7 +341,7 @@ class FilAppel:
             return False
         text = text.strip()[:2000]
         normalized = _normal(text)
-        if _PAST.search(normalized) or _CALENDAR.search(normalized) or _SHIFT.search(normalized):
+        if historical_request(text) or _CALENDAR.search(normalized) or _SHIFT.search(normalized):
             return False
         previous = self.context(max_events=8)
         # The server may already have registered this turn before routing it.
@@ -332,6 +354,14 @@ class FilAppel:
         terms = _terms(text)
         prior = set().union(*(_terms(row['text'] + ' ' + row['label']) for row in previous[-6:]))
         overlap = terms & prior
+        if _SCOPED_REFERENCE.search(normalized):
+            # A reference to the same dossier may ask for new attributes without
+            # repeating most topic words. Generic attributes alone are no topic
+            # evidence, and a new named place/person closes this shortcut.
+            topics=overlap-_REFERENCE_ATTRIBUTES
+            names={_normal(word) for word in re.findall(r'\b[A-ZÀ-Ü][^\W\d_]+',text)}
+            new_names=names-_STOP-_REFERENCE_ATTRIBUTES-prior
+            return bool(topics and not new_names)
         if terms and overlap and len(overlap) / len(terms) >= .6:
             return True
         return bool(not terms and _REFERENCE.search(normalized))
