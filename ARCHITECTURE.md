@@ -1,4 +1,16 @@
-# Luma real-time architecture · version 21
+# Luma real-time architecture · version 22
+
+## Shared conversation memory and routing
+
+`FilAppel` records accepted finalized user words and playback-acknowledged assistant speech. Unknown, candidate, declared and verified attribution remain distinct; not detecting another voice is not owner proof. A v2 signed append-only attribution event references the immutable original quote. Its validated latest revision updates the local projection, speaker threads and callback metadata without rewriting what was heard, creating a persistent guest voice profile or authorizing private recall.
+
+`memoire_appel.py` stores these quoted events and their durable local projection in private SQLite state. Logical speaker/topic partitions live inside one conversation `monde`, using documented native event, receipt and entity-scoped recall operations. There is no fabricated native speaker-update API. Local context reads require no SDK, network or database query; background native reads refresh validated evidence. Local durability, queued/accepted work and Cloud confirmation are separate states.
+
+Only fresh verified owner proof may create a SHA-256 profile binding authenticated with the conversation's HMAC secret. Relevant history can then be read from at most eight active bound conversations, including after a restart; older unbound scopes are not inferred from a name, phone number or voice candidate. An explicit request about another participant may include shared quotes from these bound conversations, never that person's private entity. The original personal journal and its authorization gate remain separate.
+
+`DossiersAppel` indexes at most eight topics and 200 heard/played events. Dynamic names, identifiers and lexical cues select current, closed or dated evidence; exact native query matches can supply semantic synonyms but cannot override a conflicting place or invoice identifier. Status changes require literal user closure/reopening evidence and remain heuristic. Attribution revisions update provenance without counting or closing the event twice. Closure/farewell responses bypass redundant generation and recall.
+
+The pre-call default (French or the callback's retained language), explicit French/English selection and live language requests set conversation language independently of speaker identity. A pure language-control quote stays in the shared ledger without changing the active topic, terms or status and without launching recall. Mixed language/business requests retain the business clause. Old evidence, quoted text and reported or negated requests cannot steer the language. ASR, model and Cartesia receive the same task-local preference.
 
 ## Data flow
 
@@ -10,7 +22,7 @@ For an already established focus, one clean inconclusive observation of at most 
 
 The short sentinel may retry with fuller useful speech from its own original take only when there is no definite change or ambiguous competitor and that take has no overlap/handoff/change history. No earlier speaker's audio is prepended. This retry is separate from owner-reference learning: only complete verified original clean owner speech with at least 2,000 ms of useful audio can add a variant. The native canonical stays immutable; a variant must independently meet its 0.70 floor and win the all-competitor comparison with the 0.06 margin. Storage is bounded to that canonical plus three auxiliary references. Weak chains, grace holds, declared guests, handoffs and overlap cannot teach it.
 
-Owner personal recall runs concurrently with incoming ASR only after a clean owner preview tied to the current call, profile and voice epoch. The cache is bounded by topic, profile, epoch and time; an unknown turn sees only shared context. A completed clean long capture can establish its own native/local proof. Its later response revalidates the captured profile, epoch, heard revision and audio revision before model invocation and after awaits. Starting new audio also invalidates private response-cache replay. Historical queries use dated native recall, while ordinary continuations use targeted quick reads or the retained cache.
+Owner personal recall runs concurrently with incoming ASR only after a clean owner preview tied to the current call, profile and voice epoch. The cache is bounded by topic, profile, epoch and time and rechecks its space binding; an unknown turn sees only shared context. A completed clean long capture can establish its own native/local proof. Its later response revalidates the captured profile, epoch, heard revision and audio revision before model invocation and after awaits. Starting new WebSocket audio suspends proof and invalidates private response-cache replay. A validated newer local attribution revision supersedes an older native original. Historical queries use dated native recall, while ordinary continuations use targeted quick reads or the retained cache.
 
 The cache holds at most eight entries with a 60-second lifetime. A handoff or uncertain take seals usable owner context without exposing it in a guest prompt; a fresh matching owner sample can restore that context. Same-dossier follow-ups require an actual recent topic anchor, not merely words such as “amount” or “condition”. Explicit past/date markers and topic changes take precedence. Quick-query preparation excludes recall-control wording so an ordinary continuation does not silently select the historical/deep route.
 
@@ -55,11 +67,11 @@ flowchart LR
   Basira --> Receipt[Confirm receipt before opinion projection]
 ```
 
-The fragment bank never grants private-memory access. It accumulates unique voiced intervals, keeps a fixed canonical vector for learning and abstains on ambiguous matches. Coherent auxiliary references may classify a later fragment without learning from it when canonical similarity is weaker. Names require an exact declaration from that provisional track. A similarity to the owner cannot erase a competing guest reference. Temporary voice references are cleared at every hangup; shared quotes survive only an explicit pending callback.
+The fragment bank never grants private-memory access. It accumulates unique voiced intervals, keeps a fixed canonical vector for learning and abstains on ambiguous matches. Coherent auxiliary references may classify a later fragment without learning from it when canonical similarity is weaker. Names require an exact declaration from that provisional track. A similarity to the owner cannot erase a competing guest reference. Temporary voice references are cleared at every hangup; finalized shared quotes may remain in the configured durable conversation memory.
 
-Each physical call has a fresh call ID and speaker state. An explicit local callback may continue the original conversation ID, rehydrating only finalized shared heard/played quotes and language in a bounded new thread. Old segment tokens and private snapshots are never reused. New shared events use that same Basira entity with increasing sequence values; replayed historical quotes are not enqueued again. Permanent end, forget or a server restart clears the in-memory callback continuation.
+Each physical call has a fresh call ID and speaker state. An explicit local callback may continue the original conversation ID, rehydrating finalized shared heard/played quotes, their provisional metadata and language in a bounded new thread. Old segment tokens and private snapshots are never reused. New shared events use that same Basira entity with increasing sequence values; replayed historical quotes are not enqueued again. A restart clears the in-memory pending callback, while durable v22 profile-bound quotes remain searchable only after fresh proof.
 
-The call language is separate from identity and historical evidence. Only current live language requests (or an initial unambiguous greeting) select French/English. The model prompt, file/partial Apple ASR and Cartesia tasks receive the same task-local language value; web pages and old quotations cannot change it. English uses the installed DictationTranscriber when SpeechTranscriber has no English asset. Resampled streaming input is timestamped using the cumulative converted frame count to avoid overlap at sample boundaries.
+The call language is separate from identity and historical evidence. Pre-call selection or current live language requests select French/English; automatic mode may use an initial unambiguous greeting. The model prompt, file/partial Apple ASR and Cartesia tasks receive the same task-local language value; web pages and old quotations cannot change it. English uses the installed DictationTranscriber when SpeechTranscriber has no English asset. Resampled streaming input is timestamped using the cumulative converted frame count to avoid overlap at sample boundaries.
 
 Incoming analysis has one active background scan per call. Finalized long-speech chunks are ingested without invoking the language model; replies wait for prior ingestions. Local per-speaker threads are immediate. Optional native shared-call writes and recalls run separately, with bounded queues and actual confirmation counts; a cold recall does not block the first answer. Cloud access expiry and remote deletion are distinct, and explicit purge failures remain visible. This path supports two voices on one local microphone; it provides no Teams connector or multi-source meeting capture.
 
@@ -101,6 +113,8 @@ Original owner state is preserved. The local journal and profile are private, wi
 
 The SQLite outbox survives restarts. A receipt accepted by the service is distinct from a completed job. An unconfirmed proposal is never projected as an established opinion. Removing the voiceprint also clears the local journal and its association. Basira text history has its own retention lifecycle and is not falsely described as erased by voiceprint deletion.
 
+Shared-call access expires after 48 hours without implying remote deletion. Explicit forgetting removes the local conversation projection and profile bindings and attempts the registered entity purge. A rejected or unconfirmed remote purge stays visible; the existing test key's `403 scope_denied` is not a deletion receipt. No key grant or whole-space purge is attempted.
+
 Supervision buffers are bounded in RAM. Text events are filtered to the active call and speaker epoch, so a new caller does not receive the previous person's technical transcript or evidence. Aggregate timings and write counts remain operational statistics.
 
 ## Main changed files
@@ -108,6 +122,7 @@ Supervision buffers are bounded in RAM. Text events are filtered to the active c
 - `serveur.py`: streaming routes, speaker checks, privacy gates, asynchronous recalls, outbox confirmation, scoped supervision and cancellation.
 - `modele.py`: persistent async provider client, real SSE generation, open dialogue, grounded research context and configurable deadlines.
 - `memoire.py`: nonblocking read snapshots, shared transport, native TSST/Flashback, strict evidence integrity and detailed voice verdicts.
+- `memoire_appel.py`, `contexte_appel.py`, `dossiers_appel.py`: signed shared quotes/corrections, durable projections and profile bindings, attributed live threads and bounded topic hints.
 - `app.js`, `index.html`, `style.css`: partial transcription, response prefetch and scheduled playback, interruption metrics and the live console in the SAWM design.
 - `temps_reel.py`, `audio_flux.py`, `transcrire_flux.swift`, `recherche.py`: orchestration primitives, local streaming STT and read-only specialists.
 - `lancer.py`, launcher scripts, setup files: version-aware deployment and standalone setup.
@@ -115,7 +130,7 @@ Supervision buffers are bounded in RAM. Text events are filtered to the active c
 
 ## Historical component notes
 
-The versioned sections below record earlier behavior and measurements. Current v21 scope, overlap handling, thresholds and cache/proof rules above take precedence over superseded implementation descriptions.
+The versioned sections below record earlier behavior and measurements. Current v22 scope, overlap handling, thresholds and cache/proof rules above take precedence over superseded implementation descriptions.
 
 ## Version 8 additions
 

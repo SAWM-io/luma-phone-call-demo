@@ -71,7 +71,7 @@ async function testPickup(browser){
     }
     let out={ok:true};const b=route.request().method()==='POST'?route.request().postDataJSON():null;
     if(file==='api/status')out={can_start:true,enrolled:true,needs_consent:false,modele:{ok:true},memoire:{ok:true}};
-    if(file==='api/start')out={call_id:'t'+(++id),needs_consent:false,enrolled:true,reprise,contact_name:'Nom privé'};
+    if(file==='api/start')out={call_id:'t'+(++id),needs_consent:false,enrolled:true,reprise,language:b.language||'fr',contact_name:'Nom privé'};
     if(file==='api/answer'){calls.push(b.call_id);if(fail)return route.fulfill({status:503,json:{detail:'Essai temporaire'}});out={ok:true,reprise,say:reprise?'':'Bonjour, je suis Luma.'};}
     if(file==='api/say'){spoken.push(b.text);return route.fulfill({body:voiceWav(.22),contentType:'audio/wav'});}
     return route.fulfill({json:out});
@@ -99,10 +99,16 @@ async function testPickup(browser){
     await click('audio-action');await page.waitForFunction(()=>window.probe.starts===3);await state('listening');assert.equal(calls.length,3);await end();
     fail=true;await start();await click('main-action');await page.waitForFunction(()=>document.body.dataset.state==='ringing'&&document.getElementById('guide').textContent.includes('Essai temporaire'));
     assert.ok(await page.evaluate(()=>window.eval('ringTimer')!==null));fail=false;await click('main-action');await state('listening');
-    assert.equal(calls.length,5);assert.equal(new Set(calls).size,4);await end();assert.deepEqual(errors,[]);
+    assert.equal(calls.length,5);assert.equal(new Set(calls).size,4);await end();
+    await page.locator('#call-language').selectOption('en');reprise=true;
+    const englishStarts=await page.evaluate(()=>window.probe.starts);
+    await start();await click('main-action');await state('listening');
+    await page.waitForFunction(before=>window.probe.starts>before,englishStarts);
+    assert.equal(spoken.at(-1),'Hello?');assert.equal(await page.evaluate(()=>window.eval('callLanguage')),'en');
+    assert.equal(await page.locator('#call-language').isDisabled(),true);await end();assert.deepEqual(errors,[]);
     return {salut_audible_micro_refuse:true,reessai_micro_sans_second_decrochage:true,rappel_neutre_si_micro_bloque:true,
       demande_indefinie_un_seul_prompt:true,permission_tardive_apres_fin_piste_arretee:true,sortie_suspendue_reactivee_sur_geste:true,
-      vrai_echec_serveur_relance_sonnerie:true};
+      vrai_echec_serveur_relance_sonnerie:true,selection_anglaise_avant_decrochage:true};
   }finally{await page.close();}
 }
 

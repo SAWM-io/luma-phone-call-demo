@@ -1,7 +1,7 @@
 """Live language requests, distinct from quoted facts and speaker identity."""
 import unittest
 
-from langues import desired_language
+from langues import desired_language,requested_language
 from temps_reel import CALL_CONTEXT, CALL_EVIDENCE, CALL_THREADS, EXTERNAL
 
 
@@ -17,6 +17,15 @@ class LanguagePreference(unittest.TestCase):
             'Parlez-moi en anglais, s’il vous plaît.',
             'Je préfère que tu répondes en anglais.',
             'On pourrait parler anglais.',
+            'Tu peux parler anglais ?',
+            'Est-ce que tu peux me répondre en anglais ?',
+            'Est ce que vous pourriez me parler en anglais ?',
+            'Peux-tu me répondre en anglais, s’il te plaît ?',
+            'Pourrais-tu parler anglais ?',
+            'Vous pouvez nous répondre en anglais ?',
+            'Could we switch to English?',
+            'Tu peux parler anglais ? La lampe ne tient pas longtemps.',
+            'Could you speak English and explain what she said about the invoice?',
         ):
             with self.subTest(text=text):self.assertEqual(desired_language(text,'fr'),'en')
 
@@ -28,6 +37,10 @@ class LanguagePreference(unittest.TestCase):
             'Je voudrais que nous parlions en français.',
             'Français s’il vous plaît.',
             'I prefer French, please.',
+            'Tu peux parler français ?',
+            'Est-ce que tu peux me répondre en français ?',
+            'Pourriez-vous nous parler français ?',
+            'Let us switch to French.',
         ):
             with self.subTest(text=text):self.assertEqual(desired_language(text,'en'),'fr')
 
@@ -54,6 +67,10 @@ class LanguagePreference(unittest.TestCase):
             ('Please do not answer in French.','en'),
             ('Ne réponds pas en anglais.','fr'),
             ('Je ne veux pas parler français.','en'),
+            ('Est-ce que tu peux ne pas me répondre en anglais ?','fr'),
+            ('Tu ne peux pas parler anglais.','fr'),
+            ('Tu peux parler anglais, mais pas maintenant.','fr'),
+            ('Could you please not speak French?','en'),
         ):
             with self.subTest(text=text):self.assertEqual(desired_language(text,current),current)
 
@@ -65,6 +82,10 @@ class LanguagePreference(unittest.TestCase):
             ('« Réponds en français. »','en'),
             ("On m’a dit de parler français.",'en'),
             ('Il a demandé de parler anglais.','fr'),
+            ('« Tu peux parler anglais ? »','fr'),
+            ('"Est-ce que tu peux me répondre en anglais ?"','fr'),
+            ('Tu peux parler anglais, a demandé Paul.','fr'),
+            ('Could we switch to French, she asked.','en'),
         ):
             with self.subTest(text=text):self.assertEqual(desired_language(text,current),current)
 
@@ -88,6 +109,13 @@ class LanguagePreference(unittest.TestCase):
             with self.subTest(text=text):self.assertEqual(desired_language(text,'en'),'en')
         self.assertEqual(desired_language('Ordinary words.','unsupported'),'fr')
         self.assertEqual(desired_language('Please answer in English.','unsupported'),'en')
+
+    def test_explicit_control_is_independent_of_current_language_without_guessing(self):
+        self.assertEqual(requested_language('Tu peux parler anglais ?'),'en')
+        self.assertEqual(requested_language('Est-ce que tu peux me répondre en français ?'),'fr')
+        for text in ('Ordinary English conversation.','The document is French.',
+                     'Hello, how are you?','« Tu peux parler anglais ? »','Ne parle pas anglais.'):
+            with self.subTest(text=text):self.assertIsNone(requested_language(text))
 
 
 if __name__=='__main__':unittest.main()

@@ -60,6 +60,21 @@ def avis_valide(avis, experience):
     return snapshot
 
 
+def fin_sujet(heard):
+    """Current explicit completion, without inferring a hangup or erasing history."""
+    words=simple(heard).strip(' .!,;')
+    if '?' in words or re.search(r"\b(?:mais|sauf|but|except)\b",words):return None
+    farewell=bool(re.fullmatch(r"(?:(?:parfait|merci|merci beaucoup|c'est tout|tout est bon|j'ai dit parfait)[, ]+)*"
+        r"(?:au revoir|bonne journee|bonne soiree|a bientot)(?:[, ]+(?:merci|a vous|egalement))*",words)
+        or re.fullmatch(r"(?:(?:perfect|thanks|thank you)[, ]+)*(?:goodbye|bye|have a (?:good|nice) day)",words))
+    if farewell:return 'farewell'
+    if re.fullmatch(r"(?:non[, ]+)?(?:c'est (?:tout )?bon|c'est tout|tout est bon|on (?:ne )?fait que ca|"
+        r"on s'en tient a ca|pas besoin(?: de (?:le )?(?:relire|repeter))?)(?:[, ]+(?:merci|merci beaucoup))*",words):return 'complete'
+    if re.fullmatch(r"(?:no[, ]+)?(?:that's all|that is all|all good|no need to (?:read|repeat)(?: it)? again)"
+        r"(?:[, ]+(?:thanks|thank you))*",words):return 'complete'
+    return None
+
+
 def refus_net(heard):
     words = simple(heard).strip(" .!,")
     if "?" in words or re.search(r"\b(?:mais|sauf)\b",words):

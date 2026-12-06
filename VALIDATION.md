@@ -1,5 +1,17 @@
 # Validation · 6 December 2026
 
+## Version 22 · durable attributed conversations and bilingual control
+
+The final full Python run passed **512 tests in 29.833 seconds, with one optional native-language test skipped**. That native test passed separately in 4.203 seconds. Full and progressive Chrome regressions passed with zero JavaScript errors, including the English “Hello” opening, provisional labels without private authority, historical attribution correction and topic status.
+
+The v22 regression work uses simulated SDK/model services, actual local SQLite persistence and Chrome with a simulated microphone. It covers immutable heard/played quotes, signed append-only attribution revisions, unknown/candidate separation, correction idempotency, exact-proof-only verification, durable local projection, receipt status, fresh-owner profile bindings, restart lookup, callback metadata, scope expiry and explicit forgetting. Existing personal-journal behavior remains covered.
+
+Topic/controller cases distinguish Free invoice identifiers from Luxembourg and other places, closed from current subjects, dated evidence from current evidence, and cross-speaker shared quotes from personal memory. A deterministic completion/farewell does not reread a closed subject. Pure French/English language controls retain active context without recall; mixed language/business requests retain their business topic. The pre-call selector and live language preference are separate from voice identity; installed ASR/TTS locale handling is retained.
+
+[The native bilingual receipt](essais/audio-fr-en-v22.json) checks real installed Apple file and progressive transcription with synthetic French/English speech. Both recovered the expected words and emitted a partial before end of input. File/stream component observations were 300/345 ms for French and 492/467 ms for English; capture, speaker verification, recall, reply generation and playback are excluded. No download or provider API call was required.
+
+New v22 qualification does not perform Cloud writes, Cloud recall or new provider generation. A local projection or mocked accepted/confirmed job is not evidence that a real remote event was written. Cache-space rechecks, new-audio proof suspension and preference for newer local attribution over an older native original remain covered. Fresh proof permits history from at most eight newly bound active conversation scopes; older unbound history is not automatically migrated. Access expires after 48 hours without remote deletion. Forgetting removes local projection/bindings and attempts entity purge; the historical test key's denied purge is still unconfirmed. Earlier real-provider and synthetic receipts below remain historical, not new v22 measurements. No real-human recognition rate, physical telephone end-to-end latency or universal transcription/attribution accuracy is claimed.
+
 ## Version 21 · short-sentinel continuity and bounded owner variants
 
 The final full Python run completed **423 tests in 24.636 seconds, with one optional English test skipped**.

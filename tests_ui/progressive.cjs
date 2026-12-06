@@ -16,7 +16,7 @@ async function main(){
   const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     headless:true,args:['--mute-audio','--disable-background-networking','--disable-component-update','--no-first-run']});
   const gates=[],arrivals=[],responds=[],aborted=[],errors=[];
-  let ownerResponse=false,monitorState={mode:'single',participant_count:1};
+  let ownerResponse=false,monitorState={mode:'single',participant_count:1},speakerUpdates=[];
   try{
     const page=await browser.newPage();
     page.on('pageerror',error=>errors.push(error.message));
@@ -39,7 +39,10 @@ async function main(){
       const pathname=url.pathname;
       if(pathname==='/api/status')return route.fulfill({json:{can_start:true,enrolled:true,needs_consent:false,
         overlap:{enabled:true,available:true,beta:true},modele:{ok:true},memoire:{ok:true}}});
-      if(pathname==='/api/supervision')return route.fulfill({json:{call:{id:'fixture-call',identity:'pending',speakers:[]},voice_progress:[],conversation_monitor:monitorState}});
+      if(pathname==='/api/supervision')return route.fulfill({json:{call:{id:'fixture-call',identity:'pending',speakers:[]},voice_progress:[],conversation_monitor:monitorState,
+        speaker_updates:speakerUpdates,dossier_state:{topics:2},call_dossiers:[
+          {label:'Free FA-100',status:'closed',quotes:[{label:'Camille',text:'Ce dossier est terminé.'}]},
+          {label:'Luxembourg',status:'ongoing',quotes:[{label:'Alice',text:'Le budget reste à vérifier.'}]}]}});
       if(pathname==='/api/listen'){
         assert.equal(request.headers()['x-appel-local'],'1');
         const body=request.postDataJSON(),index=arrivals.length;
@@ -124,6 +127,21 @@ async function main(){
     assert.equal(await page.locator('#transcript [data-source="live_audio"]').count(),1);
     assert.equal(await page.locator('#transcript [data-source="separated_audio"]').count(),2);
     assert.equal(await page.evaluate(()=>identity),'guest');assert.equal(await page.evaluate(()=>captureJobs.size),0);
+    await page.evaluate(()=>capturedRows([{turn_id:'pending_short_reply',speaker_id:'unknown',name:'Voix non attribuée',
+      text:'Parfait.',recognition:'live_audio',verified:false}]));
+    speakerUpdates=[{turn_id:'pending_short_reply',speaker_id:'owner',name:'Camille',verified:false,
+      recognition:'continuity_pending',source:'conversation_continuity'}];
+    await page.evaluate(()=>supervision());
+    assert.match(await page.locator('#transcript [data-turn-id="pending_short_reply"] b').innerText(),/Camille.*suivi provisoire/);
+    assert.equal(await page.evaluate(()=>identity),'guest','A provisional label cannot open personal memory.');
+    await page.getByText('Sujet suivi dans cet appel',{exact:true}).click();
+    assert.match(await page.locator('#call-dossiers').innerText(),/Free FA-100.*Terminé/s);
+    assert.match(await page.locator('#call-dossiers').innerText(),/Luxembourg.*En cours/s);
+    speakerUpdates=[{turn_id:'pending_short_reply',speaker_id:'owner',name:'Camille',verified:true,source:'native_full_utterance'}];
+    await page.evaluate(()=>supervision());
+    assert.match(await page.locator('#transcript [data-turn-id="pending_short_reply"] b').innerText(),/Camille.*voix reconnue/);
+    assert.equal(await page.evaluate(()=>identity),'guest','Historical correction cannot switch the current voice.');
+    speakerUpdates=[];
     assert.equal(await page.evaluate(()=>stream.active),true);assert.equal(await page.evaluate(()=>window.physicalMicrophoneRequests),0);
     monitorState={mode:'multiple',participant_count:2};
     await page.evaluate(()=>supervision());
@@ -162,7 +180,9 @@ async function main(){
       ingest_not_cancelled_by_following_speech:true,no_premature_response:true,ingest_order_preserved:true,
       one_and_two_track_rows_retained:true,ready_voice_is_temporary:true,provisional_rows_do_not_authorize_owner:true,
       verified_owner_live_capture_labeled:true,owner_response_keeps_owner_state:true,verified_separated_stem_rejected:true,
-      adaptive_single_and_multiple_counts_visible:true,response_waits_for_both_chunks:true,microphone_stays_active:true,
+      adaptive_single_and_multiple_counts_visible:true,provisional_continuity_label_without_private_authority:true,
+      historical_label_correction_keeps_current_identity:true,closed_and_current_topics_visible:true,
+      response_waits_for_both_chunks:true,microphone_stays_active:true,
       cross_call_progress_ignored:true,javascript_errors:0};
     console.log(JSON.stringify(result,null,2));
     if(process.env.LUMA_UI_PROOF)fs.writeFileSync(process.env.LUMA_UI_PROOF,JSON.stringify(result,null,2));

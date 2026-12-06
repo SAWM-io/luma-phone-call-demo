@@ -124,6 +124,7 @@ class FilAppel:
         self._threads = OrderedDict()
         self._speaker_names = {}
         self.on_event = None
+        self.on_attribution = None
         self._segments = OrderedDict()
         self._by_text = {}
         # Turn metadata is not evicted. At capacity, new turn registrations are
@@ -169,20 +170,28 @@ class FilAppel:
         """Apply a declared name to one stable temporary voice, never owner proof."""
         if (not isinstance(speaker_id,str) or not speaker_id.startswith('speaker_live_')
                 or not isinstance(label,str) or not label.strip()):return []
-        self._speaker_names[speaker_id]=label.strip()[:80]
-        changed=[]
-        for rows in (self._events,*self._threads.values()):
-            for row in rows:
-                if row['role']=='user' and row['speaker_id']==speaker_id and not row['verified']:
-                    row['label']=label.strip()[:80]
-                    if row['turn_id'] not in changed:changed.append(row['turn_id'])
+        label=label.strip()[:80];changed=[]
+        for row in self._heard_users():
+            if row['verified']:continue
+            changes={}
+            if row['speaker_id']==speaker_id:changes['label']=label
+            if row.get('attribution')=='continuity_pending' and row.get('candidate_speaker_id')==speaker_id:
+                changes['candidate_label']=label
+            if changes and self._revise_user(row['turn_id'],changes):changed.append(row['turn_id'])
+        if changed:
+            self._speaker_names[speaker_id]=label
+            while len(self._speaker_names)>9:self._speaker_names.pop(next(iter(self._speaker_names)))
         return changed
 
     def threads(self,query='',exclude_turn=None,max_speakers=9,max_quotes=4):
         """Quoted call facts only: no inferred personal profile or invented summary."""
         terms=_terms(query) if isinstance(query,str) else set()
-        out=[]
-        for key,rows in self._threads.items():
+        out=[];groups=OrderedDict()
+        for row in sorted((row for rows in self._threads.values() for row in rows),key=lambda row:row['sequence']):
+            key=row.get('candidate_speaker_id') if row.get('attribution')=='continuity_pending' else row['speaker_id']
+            groups.setdefault(key,[]).append(row);groups.move_to_end(key)
+        for key,rows in groups.items():
+            rows=sorted(rows,key=lambda row:row['sequence'])
             heard=[r for r in rows if r['turn_id']!=exclude_turn]
             if not heard:continue
             recent=heard[-max_quotes:]
@@ -194,12 +203,73 @@ class FilAppel:
             keywords={}
             for row in heard:
                 for word in _terms(row['text']):keywords[word]=keywords.get(word,0)+1
-            out.append({'speaker_id':key,'label':self._speaker_names.get(key,heard[-1]['label']),
+            pending=any(r.get('attribution')=='continuity_pending' for r in heard)
+            last=heard[-1]
+            out.append({'speaker_id':key,'label':self._speaker_names.get(key,last.get('candidate_label',last['label'])),
                         'topics':sorted(keywords,key=lambda w:(-keywords[w],w))[:8],
-                        'quotes':[dict(r) for r in selected],
-                        'scope':'call/shared','provisional':not any(r['verified'] for r in heard)})
+                        'quotes':[{**r,**({'actual_speaker_id':r['speaker_id']} if r.get('attribution')=='continuity_pending' else {})} for r in selected],
+                        'scope':'call/shared','provisional':pending or not any(r['verified'] for r in heard),
+                        'has_provisional_attributions':pending,'identity_authorization':False})
         count=max(0,min(max_speakers,9))
         return out[-count:] if count else []
+
+    def _heard_users(self):
+        rows={}
+        for source in (self._events,*self._threads.values()):
+            for row in source:
+                if row['role']=='user':rows.setdefault(row['turn_id'],row)
+        return sorted(rows.values(),key=lambda row:row['sequence'])
+
+    def _heard_user(self,turn_id):
+        return next((row for row in self._heard_users() if row['turn_id']==turn_id),None)
+
+    @staticmethod
+    def _association(row,speaker_id,label):
+        return (row.get('role')=='user' and row.get('delivery')=='heard' and row.get('source')=='live_call'
+                and row.get('verified') is False and row.get('speaker_id') in {'unknown','uncertain','unassigned'}
+                and row.get('label') in {'Voix non attribuée','Interlocuteur non attribué'}
+                and isinstance(speaker_id,str) and 1<=len(speaker_id)<=100
+                and (speaker_id=='owner' or speaker_id.startswith('speaker_'))
+                and isinstance(label,str) and bool(label.strip()) and len(label.strip())<=80)
+
+    def _revise_user(self,turn_id,changes,remove=()):
+        row=self._heard_user(turn_id);turn=self._turns.get(turn_id)
+        if row is None or turn is None or not turn.get('user_seen'):return False
+        revised=dict(row)
+        for key in remove:revised.pop(key,None)
+        revised.update(changes)
+        if revised==row:return False
+        revision=max(turn.get('attribution_revision',0),row.get('attribution_revision',0))+1
+        revised['attribution_revision']=revision;turn['attribution_revision']=revision
+        for actual in self._events:
+            if actual['role']=='user' and actual['turn_id']==turn_id:actual.clear();actual.update(revised)
+        for key,rows in list(self._threads.items()):
+            rows[:]=[old for old in rows if old['turn_id']!=turn_id]
+            if not rows:self._threads.pop(key,None)
+        rows=self._threads.setdefault(revised['speaker_id'],[]);rows.append(dict(revised))
+        rows.sort(key=lambda actual:actual['sequence'])
+        rows[:]=rows[-24:]
+        while sum(len(actual['text']) for actual in rows)>8000:rows.pop(0)
+        while len(self._threads)>9:
+            old,_=self._threads.popitem(last=False);self._speaker_names.pop(old,None)
+        if self.on_attribution is not None:
+            try:self.on_attribution(dict(revised))
+            except Exception:pass
+        return True
+
+    def associate_user(self,turn_id,speaker_id,label):
+        """Attach a conversational hypothesis, never an actual/verified identity."""
+        row=self._heard_user(turn_id)
+        if row is None or not self._association(row,speaker_id,label):return False
+        if row.get('attribution')=='continuity_pending':return False
+        return self._revise_user(turn_id,{'candidate_speaker_id':speaker_id,'candidate_label':label.strip(),
+                                        'attribution':'continuity_pending'})
+
+    def clear_association(self,turn_id):
+        """Revoke a provisional hypothesis while retaining the actual heard words."""
+        row=self._heard_user(turn_id)
+        if row is None or row.get('attribution')!='continuity_pending' or row['verified']:return False
+        return self._revise_user(turn_id,{},('candidate_speaker_id','candidate_label','attribution'))
 
     def _retag_thread(self,turn_id,speaker_id,label,verified,recognition=None):
         target=None
@@ -223,7 +293,8 @@ class FilAppel:
             return False
         return turn.setdefault('audio_digest', digest) == digest
 
-    def user(self, turn_id, speaker_id, label, text, verified=False, source='live_call'):
+    def user(self, turn_id, speaker_id, label, text, verified=False, source='live_call',*,
+             candidate_speaker_id=None,candidate_label=None,attribution=None,attribution_revision=0):
         """Record one final input per turn; repeats cannot rename its speaker."""
         if source not in {'live_call','separated_audio'}:return False
         text = self._text(text)
@@ -234,11 +305,18 @@ class FilAppel:
             return False
         turn['user_seen'] = True
         self._sequence += 1
-        self._append({'sequence': self._sequence, 'turn_id': turn_id,
+        row={'sequence': self._sequence, 'turn_id': turn_id,
                       'speaker_id': speaker_id[:100],
                       'label': label.strip()[:80] if isinstance(label, str) and label.strip() else 'Voix non attribuée',
                       'role': 'user', 'text': text, 'verified': verified is True and source=='live_call',
-                      'source': source, 'delivery': 'heard'})
+                      'source': source, 'delivery': 'heard'}
+        # Restoring a trusted shared snapshot may retain the optional hypothesis;
+        # these fields still cannot change actual speaker or verification.
+        if attribution=='continuity_pending' and self._association(row,candidate_speaker_id,candidate_label):
+            row.update(candidate_speaker_id=candidate_speaker_id,candidate_label=candidate_label.strip(),attribution=attribution)
+        if type(attribution_revision) is int and 0<attribution_revision<=2147483647:
+            row['attribution_revision']=attribution_revision;turn['attribution_revision']=attribution_revision
+        self._append(row)
         return True
 
     def _remove_segment(self, token):
@@ -252,23 +330,23 @@ class FilAppel:
         This changes shared-call labels, never personal records or speech text.
         """
         if not verified or not isinstance(speaker_id,str) or not isinstance(label,str):return False
-        for row in self._events:
-            if row['turn_id']!=turn_id or row['role']!='user':continue
-            if row['verified'] or row['label'] not in {'Voix non attribuée','Interlocuteur non attribué'}:return False
-            row.update(speaker_id=speaker_id[:100],label=label[:80],verified=True)
-            self._retag_thread(turn_id,speaker_id[:100],label[:80],True)
-            return True
+        row=self._heard_user(turn_id)
+        if row is not None:
+            if (row['verified'] or row['source']!='live_call' or row['delivery']!='heard'
+                    or row['label'] not in {'Voix non attribuée','Interlocuteur non attribué'}):return False
+            return self._revise_user(turn_id,{'speaker_id':speaker_id[:100],'label':label[:80],'verified':True},
+                                     ('candidate_speaker_id','candidate_label','attribution'))
         return False
 
     def relabel_guest_user(self, turn_id, speaker_id, label):
         """Apply exact-audio local continuity without declaring a verified identity."""
         if not isinstance(speaker_id,str) or not speaker_id.startswith('speaker_') or not isinstance(label,str):return False
-        for row in self._events:
-            if row['turn_id']!=turn_id or row['role']!='user':continue
-            if row['verified'] or row['label'] not in {'Voix non attribuée','Interlocuteur non attribué'}:return False
-            row.update(speaker_id=speaker_id[:100],label=label[:80],verified=False,recognition='local_guest')
-            self._retag_thread(turn_id,speaker_id[:100],label[:80],False,'local_guest')
-            return True
+        row=self._heard_user(turn_id)
+        if row is not None:
+            if (row['verified'] or row['source']!='live_call' or row['delivery']!='heard'
+                    or row['label'] not in {'Voix non attribuée','Interlocuteur non attribué'}):return False
+            return self._revise_user(turn_id,{'speaker_id':speaker_id[:100],'label':label[:80],
+                'verified':False,'recognition':'local_guest'},('candidate_speaker_id','candidate_label','attribution'))
         return False
 
     def propose(self, turn_id, text):

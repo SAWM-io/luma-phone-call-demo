@@ -24,6 +24,19 @@ function paintVoiceProgress(rows){
   }
 }
 function clearSpeakerHint(){liveSpeaker.hidden=true;liveSpeaker.textContent='';}
+function paintDossiers(topics,summary){
+  const box=el('call-dossiers');box.replaceChildren();
+  for(const topic of (Array.isArray(topics)?topics:[]).slice(0,8)){
+    const section=document.createElement('section'),title=document.createElement('h4'),quotes=document.createElement('ul');
+    const status={ongoing:'En cours',closed:'Terminé',reopened:'Repris'}[topic.status]||'À préciser';
+    title.textContent=(topic.label||'Sujet de cet appel')+' · '+status;
+    for(const quote of (topic.quotes||[]).slice(-2)){
+      const li=document.createElement('li');li.textContent=(quote.candidate_label||quote.label||'Interlocuteur')+' : '+(quote.text||'').slice(0,400);quotes.append(li);
+    }
+    section.append(title,quotes);box.append(section);
+  }
+  el('dossier-state').textContent=summary?.topics?(summary.topics+' sujet'+(summary.topics>1?'s':'')+' suivi'+(summary.topics>1?'s':'')+' · classement révisable selon le dialogue'):'Aucun sujet actif.';
+}
 function paintCallThreads(threads,memory){
   const box=el('call-threads');box.replaceChildren();
   for(const thread of (Array.isArray(threads)?threads:[]).slice(0,9)){
@@ -38,6 +51,7 @@ function paintCallThreads(threads,memory){
   el('shared-memory-state').textContent=!m.enabled?(!call?'Aucun appel actif.':'Fils de cet appel sur ce Mac.'):
     'Basira · '+(m.queued||0)+' en file · '+(m.accepted||0)+' reçus · '+(m.confirmed||0)+' confirmés'+
     (m.recall_verified?' · '+m.recall_verified+' passages rappelés et vérifiés':'')+
+    (m.dropped?' · '+m.dropped+' événement'+(m.dropped>1?'s':'')+' non accepté'+(m.dropped>1?'s':''):'')+
     (m.last_error?' · synchronisation à vérifier':'');
   el('metric-shared-writes').textContent=m.enabled?
     (m.queued||0)+' en file · '+(m.accepted||0)+' reçus · '+(m.confirmed||0)+' confirmés · '+(m.failed||0)+' en échec':
@@ -69,6 +83,7 @@ const active = stamp=>stamp===seq && call!==null;
 function show(nodes, visible) { nodes.forEach(n=>{el(n).hidden=!visible;}); }
 function paint(next, guide='') {
   state=next;device.dataset.state=next;document.body.dataset.state=next;lastGuide=guide; el('call-state').textContent=stateLabel[next];
+  el('call-language').disabled=!['idle','callback','unavailable'].includes(next);
   el('guide').textContent=guide; el('action-label').textContent=controls[next];
   el('main-action').disabled= !((next==='ringing'&&(!permissionNeeded||el('consent').checked))||next==='unavailable'||
     (next==='idle'&&info?.can_start&&!finishing));
@@ -96,7 +111,7 @@ function labelSpeaker(row,name,verified=false,recognition=''){
   if(recognition==='separated_audio'){
     row.className='user';row.querySelector('b').textContent=(name||'Voix séparée')+' · attribution provisoire';return;
   }
-  row.className='user';row.querySelector('b').textContent=name?(name+(verified?' · voix reconnue':recognition==='local_guest'?' · voix suivie dans cet appel':' · nom déclaré')):'Interlocuteur non attribué';
+  row.className='user';row.querySelector('b').textContent=name?(name+(verified?' · voix reconnue':recognition==='continuity_pending'?' · suivi provisoire':recognition==='local_guest'?' · voix suivie dans cet appel':' · nom déclaré')):'Interlocuteur non attribué';
 }
 function showOverlap(status){
   const enabled=status?.enabled===true||status?.beta===true&&typeof status?.status==='string';
@@ -695,6 +710,7 @@ async function supervision(){
     const r=await api('supervision',undefined,true);
     if(!r.call||r.call.id===call)paintVoiceProgress(r.voice_progress||r.live_speakers?.progress||[]);
     if(!r.call||r.call.id===call)paintCallThreads(r.call_threads,r.call_memory);
+    if(!r.call||r.call.id===call)paintDossiers(r.call_dossiers,r.dossier_state);
     showOverlap(r.overlap);
     if(call&&r.call?.id===call){
       for(const update of r.speaker_updates||[]){
@@ -703,6 +719,8 @@ async function supervision(){
           labelSpeaker(row,update.name,true);row.title='Attribution confirmée ensuite pour cet extrait complet ; le dossier actif n’a pas été modifié.';
         }else if(row&&update.verified===false&&update.source==='local_full_utterance'&&update.recognition==='local_guest'){
           labelSpeaker(row,update.name,false,'local_guest');row.title='Voix invitée retrouvée pour cet extrait complet, uniquement dans cet appel ; aucun dossier privé ouvert.';
+        }else if(row&&update.verified===false&&update.source==='conversation_continuity'&&update.recognition==='continuity_pending'){
+          labelSpeaker(row,update.name,false,'continuity_pending');row.title='Parole rattachée provisoirement au fil de cet interlocuteur ; confirmation vocale distincte.';
         }else if(row&&update.verified===false&&update.source==='stable_guest_name'&&update.speaker_id?.startsWith('speaker_live_')){
           labelSpeaker(row,update.name,false,'separated_audio');row.title='Nom déclaré associé à cette référence temporaire ; attribution provisoire dans cet appel.';
         }
@@ -949,12 +967,13 @@ function loadPending(){try{const p=JSON.parse(localStorage.getItem(pendingKey));
 function savePending(p){try{if(p)localStorage.setItem(pendingKey,JSON.stringify(p));else localStorage.removeItem(pendingKey);}catch{}}
 let pending=loadPending(), oldId=pending?.id||null;
 function cancelMedia(){clearSpeakerHint();clearTimeout(captureReplyTimer);pendingCapturedReply=false;captureResponding=false;captureJobs.clear();voiceProgress.replaceChildren();voiceProgress.hidden=true;if(take?.ws)take.ws.close();clearPickup();clearTimeout(silenceTimer);silenceTimer=null;generation++;work=null;answerReady=false;answering=false;stopRing();stopSpeech();releaseMic();for(const ctl of waiting)ctl.abort();waiting.clear();clearTimeout(callbackTimer);callbackTimer=null;liveSince=0;}
-function closeUtterances(){heardWaits.length=0;identity='pending';currentSpeakerName='';currentSpeakerKey='';clearJournal();paintCallThreads([],{});el('last-recall').textContent='Aucun';el('consent').checked=false;purgeConfirm=false;el('forget-info').hidden=true;el('forget-cancel').hidden=true;el('forget').textContent=forgetLabel();}
+function closeUtterances(){heardWaits.length=0;identity='pending';currentSpeakerName='';currentSpeakerKey='';clearJournal();paintCallThreads([],{});paintDossiers([],{});el('last-recall').textContent='Aucun';el('consent').checked=false;purgeConfirm=false;el('forget-info').hidden=true;el('forget-cancel').hidden=true;el('forget').textContent=forgetLabel();}
 async function begin(wasCallback=false){
   if(busy||finishing||(!wasCallback&&state!=='idle')||(wasCallback&&state!=='callback'))return;
   const stamp=++seq;busy=true;call=null;cancelMedia();closeUtterances();paint('preparing',wasCallback?'Luma rappelle sur votre ligne locale…':'Ouverture de la ligne locale…');
   try{
-    const r=await api('start',{},true);
+    const language=el('call-language').value;
+    const r=await api('start',language==='fr'||language==='en'?{language}:{},true);
     if(typeof r.call_id!=='string'||!r.call_id)throw new Error('Identifiant d’appel manquant.');
     if(stamp!==seq){await api('hangup',{call_id:r.call_id,callback:false},true).catch(()=>{pending={id:r.call_id,callback:false};savePending(pending);});return;}
     call=r.call_id;oldId=call;resume=wasCallback||r.reprise===true;permissionNeeded=(r.needs_consent??info?.needs_consent??true)!==false;contactName=typeof r.contact_name==='string'?r.contact_name.trim().slice(0,60):'';

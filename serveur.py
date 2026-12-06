@@ -16,6 +16,7 @@ import struct
 import time
 import io
 import wave
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -25,10 +26,10 @@ from memoire import ConfirmationDefinitive, ErreurMemoire, Memoire, close_transp
 from modele import ErreurGeneration, Modele
 from voix_cartesia import creer_voix, ErreurVoix
 from identite import CONTACT_EXEMPLE, identite_declaree, simple
-from expression import Ton, hesitation, refus_net
+from expression import Ton, hesitation, refus_net, fin_sujet, Replique
 import numpy as np
 import experience_luma
-from temps_reel import EMIT, EXTERNAL, Supervision, MemoryRouter, emit, setting, SPEAKER, CALL_CONTEXT, CALL_THREADS, CALL_EVIDENCE, CALL_LANGUAGE
+from temps_reel import EMIT, EXTERNAL, Supervision, MemoryRouter, emit, setting, SPEAKER, CALL_CONTEXT, CALL_THREADS, CALL_EVIDENCE, CALL_LANGUAGE, CALL_DOSSIERS
 from langues import desired_language
 from recherche import Recherche
 from audio_flux import TranscriptionFlux
@@ -39,6 +40,7 @@ from suivi_voix import comparer, resemblance, learn_owner_reference
 from contexte_appel import FilAppel, historical_request
 from trace_appel import TraceAppel
 from conversation_monitor import ConversationMonitor, handoff_cue
+from dossiers_appel import DossiersAppel
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_STATE = Path.home() / "Library/Application Support/SAWM/Appel local"
@@ -55,6 +57,10 @@ class Ref(BaseModel):
 
 class Answer(Ref):
     consent: bool = False
+
+
+class Start(BaseModel):
+    language: Literal['fr','en'] | None = None
 
 
 class Interrupt(Ref):
@@ -165,6 +171,8 @@ class Call:
     anchor_task: asyncio.Task | None = None
     owner_profile: str = ""
     fil: FilAppel = field(default_factory=FilAppel)
+    dossiers: DossiersAppel = field(default_factory=DossiersAppel)
+    shared_focus: dict = field(default_factory=dict)
     private_snapshot: dict = field(default_factory=dict)
     streamed_turns: dict = field(default_factory=dict)
     voice_takes: dict = field(default_factory=dict)
@@ -214,7 +222,9 @@ def restore_shared_thread(record):
         old_turn='past_'+hashlib.sha256((record.conversation_id+'|'+row['turn_id']).encode()).hexdigest()
         if row['role']=='user' and row['delivery']=='heard':
             thread.user(old_turn,row['speaker_id'],row['label'],row['text'],
-                        verified=row['verified'],source=row['source'])
+                        verified=row['verified'],source=row['source'],
+                        candidate_speaker_id=row.get('candidate_speaker_id'),candidate_label=row.get('candidate_label'),
+                        attribution=row.get('attribution'),attribution_revision=row.get('attribution_revision',0))
         elif row['role']=='assistant' and row['delivery']=='played':
             token=thread.propose(old_turn,row['text'])
             if token:thread.delivered(token)
@@ -393,6 +403,11 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
     call_memory_ready=False
     call_memory_error=None
 
+    def call_binding():
+        if call_memory is None or not hasattr(call_memory,'binding_token'):return None
+        try:return call_memory.binding_token()
+        except Exception:return None
+
     def call_memory_status(c):
         out={'enabled':call_memory is not None,'provider':'basira' if call_memory is not None else None,
              'known':False,'queued':0,'accepted':0,'confirmed':0,'failed':0,
@@ -404,18 +419,60 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         return out
 
     def bind_call_memory(c):
+        def envelope(row):
+            row={**row,'sequence':c.shared_sequence_offset+row['sequence']}
+            row['turn_id']='call_'+hashlib.sha256((c.id+'|'+row['turn_id']).encode()).hexdigest()
+            return row
+        def corrected(row):
+            c.dossiers.observe({**row,'sequence':c.shared_sequence_offset+row['sequence']})
+            if call_memory is None or not call_memory_ready or not hasattr(call_memory,'amend'):return
+            try:
+                if not call_memory.amend(c.conversation_id,{**envelope(row),'shared':True}):
+                    supervision.event('call_memory.amend',call_id=c.id,status='unavailable')
+                if row.get('speaker_id')=='owner' and row.get('verified') is True and c.owner_profile and hasattr(call_memory,'bind_participant'):
+                    call_memory.bind_participant(c.conversation_id,'owner',c.owner_profile)
+            except Exception:supervision.event('call_memory.amend',call_id=c.id,status='unavailable')
         def heard(row):
             if row.get('role')=='user':c.heard_revision+=1
-            row={**row,'sequence':c.shared_sequence_offset+row['sequence']}
-            c.shared_sequence=max(c.shared_sequence,row['sequence'])
+            c.dossiers.observe({**row,'sequence':c.shared_sequence_offset+row['sequence']})
+            c.shared_sequence=max(c.shared_sequence,c.shared_sequence_offset+row['sequence'])
             if call_memory is None or not call_memory_ready:return
             try:
                 # The physical call namespaces otherwise reusable browser turn IDs.
-                row['turn_id']='call_'+hashlib.sha256((c.id+'|'+row['turn_id']).encode()).hexdigest()
-                if call_memory.enqueue(c.conversation_id,{**row,'shared':True}):known_call_memories.add(c.conversation_id)
+                if call_memory.enqueue(c.conversation_id,{**envelope(row),'shared':True}):known_call_memories.add(c.conversation_id)
+                else:supervision.event('call_memory.enqueue',call_id=c.id,status='unavailable')
+                if (row.get('speaker_id')=='owner' and row.get('verified') is True and c.owner_profile
+                        and hasattr(call_memory,'bind_participant')):
+                    call_memory.bind_participant(c.conversation_id,'owner',c.owner_profile)
             except Exception:
                 supervision.event('call_memory.enqueue',call_id=c.id,status='unavailable')
-        c.fil.on_event=heard
+        c.fil.on_event=heard;c.fil.on_attribution=corrected
+
+    def associate_call_user(c,tid,text,*,clean=False,voiced_ms=0,vector=None):
+        """Keep conversation association separate from this turn's voice proof."""
+        session=c.live_sessions.get(tid) or {}
+        focus=c.shared_focus
+        barrier=(not clean or c.declared_other or c.owner_left and focus.get('speaker_id')=='owner' or handoff_cue(text)
+                 or session.get('had_overlap') or session.get('had_voice_change') or session.get('handoff_announced'))
+        if barrier:
+            c.shared_focus.clear();return
+        if c.verified_turn:return
+        if not focus or time.monotonic()-focus['at']>120 or voiced_ms>2400:return
+        if focus.get('owner_profile') and focus['owner_profile']!=c.owner_profile:return
+        observed=vector if vector is not None else c.latest_vector
+        scored=comparer(observed,c.owner_references or ([c.voice_anchor] if c.voice_anchor else []),c.worlds.guests.values())
+        candidate=scored['candidate'];margin=exact_voice_margin(scored)
+        refs=(c.owner_references or [c.voice_anchor]) if focus['speaker_id']=='owner' else []
+        world=c.worlds.guests.get(focus['speaker_id'])
+        if world:refs=world.anchors or [world.anchor]
+        score=resemblance(observed,refs)
+        if (candidate and candidate!=focus['speaker_id'] or margin is not None and margin<.06
+                or score is not None and score<=.38):
+            c.shared_focus.clear();return
+        if c.fil.associate_user(tid,focus['speaker_id'],focus['label']):
+            c.speaker_updates[tid]={'turn_id':tid,'speaker_id':focus['speaker_id'],'name':focus['label'],
+                'verified':False,'recognition':'continuity_pending','source':'conversation_continuity'}
+            while len(c.speaker_updates)>40:c.speaker_updates.pop(next(iter(c.speaker_updates)))
 
     def remember_language(c,text):
         opposite='en' if c.language=='fr' else 'fr'
@@ -441,24 +498,27 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     def schedule_shared_recall(c,tid,query):
         query=' '.join(query.split())[:1500] if isinstance(query,str) else ''
+        if not c.dossiers.plan(query)['read']:return
+        binding=call_binding()
+        if hasattr(call_memory,'binding_token') and not binding:return
         now=time.monotonic();key=simple(query)
         cached=c.call_memory_cache.get(key)
-        due=cached is None or now-cached['at']>(15 if cached['rows'] else 1)
+        due=cached is None or cached.get('space')!=binding or now-cached['at']>(15 if cached['rows'] else 1)
         if (call_memory_ready and query and len(query.split())>=3 and due
                 and key not in c.call_memory_reads and len(c.call_memory_reads)<2):
             async def read_shared():
                 begun=time.perf_counter()
                 try:
                     rows=await call_memory.recall(c.conversation_id,query,limit=8)
-                    if call is c and c.phase!='termine':
-                        c.call_memory_cache[key]={'at':time.monotonic(),'rows':rows[:8] if isinstance(rows,list) else []}
+                    if call is c and c.phase!='termine' and call_binding()==binding:
+                        c.call_memory_cache[key]={'at':time.monotonic(),'rows':rows[:8] if isinstance(rows,list) else [],'space':binding}
                         while len(c.call_memory_cache)>8:c.call_memory_cache.pop(next(iter(c.call_memory_cache)))
                         supervision.event('call_memory.recall',call_id=c.id,turn_id=tid,status='complete',
                                           sources_count=len(c.call_memory_cache[key]['rows']))
                 except asyncio.CancelledError:raise
                 except Exception:
                     if call is c and c.phase!='termine':
-                        c.call_memory_cache[key]={'at':time.monotonic(),'rows':[]}
+                        c.call_memory_cache[key]={'at':time.monotonic(),'rows':[],'space':binding}
                     supervision.event('call_memory.recall',call_id=c.id,turn_id=tid,status='unavailable')
                 finally:
                     elapsed(c,tid,'call_memory_recall_ms',begun)
@@ -466,31 +526,96 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             task=asyncio.create_task(read_shared());c.call_memory_reads[key]=task
             background_reads.add(task);task.add_done_callback(background_reads.discard)
 
+    def shared_person_query(c,query):
+        return c.dossiers.plan(query)['cross_speaker'] or bool(re.search(
+            r"\b(?:autre|invite|interlocuteur|ensemble|notre appel|cet appel|chatgpt|meeting|other|guest|our call|this call|disait|avait dit|what did)\b",simple(query)))
+
+    def schedule_person_calls(c,tid,query,*,authorized=False):
+        if (authorized is not True or not call_memory_ready or not hasattr(call_memory,'recall_person') or not c.verified_turn
+                or c.identity!='owner' or c.profile!=c.owner_profile or not c.dossiers.plan(query)['read']):return
+        profile,epoch=c.profile,c.epoch
+        binding=call_binding()
+        if hasattr(call_memory,'binding_token') and not binding:return
+        shared=shared_person_query(c,query)
+        key='person:'+simple(query)
+        cached=c.call_memory_cache.get(key)
+        if (cached and cached.get('profile')==profile and cached.get('epoch')==epoch and cached.get('space')==binding
+                and time.monotonic()-cached['at']<15 or key in c.call_memory_reads or len(c.call_memory_reads)>=2):return
+        async def read():
+            try:
+                rows=await call_memory.recall_person(profile,query,limit=8,include_shared=shared)
+                if (call is c and c.phase!='termine' and c.verified_turn and c.identity=='owner'
+                        and c.profile==profile==c.owner_profile and c.epoch==epoch and call_binding()==binding):
+                    c.call_memory_cache[key]={'at':time.monotonic(),'rows':rows[:8],'scope':'person-associated',
+                                              'profile':profile,'epoch':epoch,'space':binding}
+                    while len(c.call_memory_cache)>8:c.call_memory_cache.pop(next(iter(c.call_memory_cache)))
+            except asyncio.CancelledError:raise
+            except Exception:supervision.event('call_memory.person',call_id=c.id,turn_id=tid,status='unavailable')
+            finally:c.call_memory_reads.pop(key,None)
+        task=asyncio.create_task(read());c.call_memory_reads[key]=task
+        background_reads.add(task);task.add_done_callback(background_reads.discard)
+
     async def express(c,tid,history,text,memories,reprise,*,_call_query=None,**opts):
         """Local speaker threads are immediate; native shared evidence never stalls audio."""
         query=(_call_query if _call_query is not None else text)
         remember_language(c,query)
         query=' '.join(query.split())[:1500] if isinstance(query,str) else ''
+        completion=fin_sujet(query)
+        if completion:
+            if c.language=='en':return Replique('Very well. Have a good day.' if completion=='farewell' else 'All right, we can leave it there.','chaleureux')
+            return Replique('Très bien, bonne journée à vous.' if completion=='farewell' else 'Très bien, on en reste là.','chaleureux')
         threads=c.fil.threads(query=query,max_speakers=4,max_quotes=3)
         for thread in threads:
             for quote in thread['quotes']:quote['text']=quote['text'][:600]
         schedule_shared_recall(c,tid,query)
+        private_turn=(opts.get('guest') is not True and SPEAKER.get().get('memory_scope')=='person/private'
+                      and SPEAKER.get().get('attribution_tour')=='owner_verified'
+                      and c.verified_turn and c.identity=='owner' and c.profile==c.owner_profile)
+        schedule_person_calls(c,tid,query,authorized=private_turn)
         now=time.monotonic()
+        binding=call_binding()
         evidence=[];seen=set()
-        for cached in sorted(c.call_memory_cache.values(),key=lambda row:row['at'],reverse=True):
+        candidates=[]
+        resume_query=not MemoryRouter.terms(query) and bool(re.search(r"\b(?:repren\w*|continue|on en etait|resume|pick up)\b",simple(query)))
+        if call_memory_ready and hasattr(call_memory,'local_context'):
+            try:candidates.extend({**row,'query_match':resume_query} for row in call_memory.local_context(c.conversation_id,query,limit=8))
+            except Exception:pass
+        if call_memory_ready and hasattr(call_memory,'local_person_context') and private_turn:
+            try:
+                candidates.extend({**row,'query_match':resume_query} for row in call_memory.local_person_context(
+                    c.profile,query,limit=8,include_shared=shared_person_query(c,query)))
+            except Exception:pass
+        for key,cached in sorted(c.call_memory_cache.items(),key=lambda item:item[1]['at'],reverse=True):
             if now-cached['at']>30:continue
-            for row in cached['rows']:
-                identity=row.get('event') or row.get('evidence_id')
-                if identity and identity not in seen:
-                    evidence.append(row);seen.add(identity)
-                if len(evidence)>=8:break
+            if cached.get('space')!=binding or hasattr(call_memory,'binding_token') and not binding:continue
+            if cached.get('scope')=='person-associated' and not(private_turn
+                    and c.profile==cached.get('profile') and c.epoch==cached.get('epoch')):continue
+            candidates.extend({**row,'query_match':key in {simple(query),'person:'+simple(query)}} for row in cached['rows'])
+        resolved={}
+        for row in candidates:
+            base=row.get('base_event') or row.get('event') or row.get('evidence_id')
+            if not isinstance(base,str):continue
+            key=(row.get('call_token',row.get('call','')),base)
+            old=resolved.get(key)
+            revision=row.get('attribution_revision',0)
+            if type(revision) is not int:revision=0
+            if old is None or revision>old.get('attribution_revision',0) or revision==old.get('attribution_revision',0) and row.get('origin')=='local_call':
+                resolved[key]={**row,'attribution_revision':revision,
+                    'query_match':row.get('query_match') is True or bool(old and old.get('query_match'))}
+            elif row.get('query_match') is True:old['query_match']=True
+        selected=c.dossiers.filter_evidence([{**row,'scope':'call/shared'} for row in resolved.values()],query)
+        for row in selected:
+            identity=row.get('event') or row.get('evidence_id')
+            if identity and identity not in seen:
+                evidence.append(row);seen.add(identity)
             if len(evidence)>=8:break
         threads_token=CALL_THREADS.set(tuple(threads));evidence_token=CALL_EVIDENCE.set(tuple(evidence))
+        dossier_token=CALL_DOSSIERS.set({'plan':c.dossiers.plan(query),'topics':c.dossiers.context(query)})
         language_token=CALL_LANGUAGE.set(c.language)
         try:return await model.expression(history,text,memories,reprise,**opts)
         finally:
             CALL_LANGUAGE.reset(language_token)
-            CALL_EVIDENCE.reset(evidence_token);CALL_THREADS.reset(threads_token)
+            CALL_EVIDENCE.reset(evidence_token);CALL_THREADS.reset(threads_token);CALL_DOSSIERS.reset(dossier_token)
 
     def name_live_speaker(c,speaker,label):
         for old_tid in c.fil.name_speaker(speaker,label):
@@ -661,7 +786,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     @app.get("/api/ligne")
     async def line():
-        return {"service":"sawm-appel-vocal-local","version":21}
+        return {"service":"sawm-appel-vocal-local","version":22}
 
     @app.get("/api/status")
     async def status():
@@ -718,7 +843,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             c.owner_references.clear();c.voice_tracking.clear()
             c.owner_profile=''
             c.owner_capture_proof.clear();c.response_owner_proofs.clear();c.monitor.reset()
-            c.fil.clear();c.private_snapshot.clear()
+            c.fil.clear();c.private_snapshot.clear();c.shared_focus.clear();c.dossiers.clear()
             c.streamed_turns.clear()
             c.voice_takes.clear();c.speaker_updates.clear()
             c.worlds.clear()
@@ -738,7 +863,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 task.cancel()
 
     @app.post("/api/start")
-    async def start():
+    async def start(req:Start | None=None):
         nonlocal call,pending_callback
         health = await status()
         if not health["can_start"]:
@@ -752,6 +877,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             call.last_tone=retained.last_tone
             call.fil=restore_shared_thread(retained)
             call.shared_sequence=retained.sequence;call.shared_sequence_offset=retained.sequence
+            for row in retained.rows:call.dossiers.observe(row)
+        if req is not None and req.language is not None:
+            call.language=req.language;call.language_source='explicit_selection'
         bind_call_memory(call)
         if call.shared_continuation:
             query=' '.join(row['text'] for row in reversed(call.fil.context()) if row['role']=='user')[:1500]
@@ -886,7 +1014,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
     def start_personal_prefetch(c,tid,text):
         """SYNC: a fresh clean owner preview may start a read, never model exposure."""
         proof=c.safe_owner_preview.get(tid) or {}
-        if (not isinstance(text,str) or len(text.split())<3 or c.identity!='owner'
+        if (not isinstance(text,str) or len(text.split())<3 or fin_sujet(text) or c.identity!='owner'
                 or not c.profile or c.profile!=c.owner_profile or proof.get('profile')!=c.profile
                 or proof.get('epoch')!=c.epoch or proof.get('candidate')!='owner' or proof.get('clean') is not True
                 or type(proof.get('at')) not in (int,float) or not 0<=time.monotonic()-proof['at']<=5):return False
@@ -935,6 +1063,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         take=c.voice_takes.get(tid)
         if not take or not take.get('frozen') or not take.get('eligible'):return
         if take.get('native_profile')!=c.owner_profile or not c.owner_profile:return
+        if take.get('raw_digest') and not c.fil.bind_audio(tid,take['raw_digest']):return
         if c.fil.relabel_user(tid,'owner',c.contact,verified=True):
             c.speaker_updates[tid]={'turn_id':tid,'speaker_id':'owner','name':c.contact,
                 'verified':True,'source':'native_full_utterance'}
@@ -1278,6 +1407,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         # Its offsets are shared by WS windows and that exact HTTP final take;
         # these are audio coordinates, never a wall-clock duration claim.
         c.owner_capture_proof.clear()
+        c.verified_turn=False
         c.audio_revision+=1
         session={'token':secrets.token_hex(12),'samples':0,'cancelled':False,'base_ms':c.live_clock_ms,'had_overlap':False,
                  'audio_revision':c.audio_revision}
@@ -1362,7 +1492,16 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             candidate_sid=candidate,voice_decision='same' if candidate==before['active_sid'] else 'different',
             confident=confident,heard=text,voiced_ms=voiced_ms,observation_id=tid,
             native_verified=native)
-        if handoff_cue(text):invalidate_personal_preview(c)
+        session=c.live_sessions.get(tid) or {}
+        if (not clean or handoff_cue(text) or session.get('had_voice_change') or session.get('had_overlap')
+                or session.get('handoff_announced')):
+            c.shared_focus.clear()
+            if handoff_cue(text):invalidate_personal_preview(c)
+        elif candidate and confident and voiced_ms>=700:
+            strong=c.verified_turn or comparer(c.latest_vector,c.owner_references,c.worlds.guests.values())['candidate']==candidate
+            if strong:
+                c.shared_focus={'speaker_id':candidate,'label':c.contact if candidate=='owner' else world.name or 'Invité',
+                    'at':time.monotonic(),'owner_profile':c.owner_profile if candidate=='owner' else ''}
 
     def schedule_live(c,tid,token,payload,start_ms,ws):
         if c.live_scan and not c.live_scan.done():return False
@@ -1458,7 +1597,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         background_reads.add(c.live_scan);c.live_scan.add_done_callback(finished_read)
         return True
 
-    def overlap_neutral(c):
+    def overlap_neutral(c,preserve_focus=False):
         # Preserve trusted clean references, but never carry their authority or
         # personal context into a mixed/separated utterance.
         if c.identity=='owner' and c.profile==c.owner_profile:
@@ -1476,6 +1615,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         c.read_subject='';c.recall_subject='';c.turns_since_recall=0
         c.current.clear();c.sample.clear();c.voiced_frames=0;c.frozen=False
         c.voice_prefetch.clear();c.latest_vector=None
+        if not preserve_focus:c.shared_focus.clear()
 
     async def overlap_dialogue(c,req,data):
         """Inspect raw, time-preserving PCM before final ASR, embedding or native API."""
@@ -1682,7 +1822,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         try:c.latest_vector=await asyncio.wait_for(asyncio.shield(observation),.75)
         except TimeoutError:c.latest_vector=None
         elapsed(c,req.turn_id,'speaker_embedding_wait_ms',waited)
-        tools_task=asyncio.create_task(research.run(heard) if not MemoryRouter.explicit(heard) else asyncio.sleep(0,result=[]))
+        tools_task=asyncio.create_task(research.run(heard) if not MemoryRouter.explicit(heard) and not fin_sujet(heard) else asyncio.sleep(0,result=[]))
         async def generate(history, text, memories, reprise, **opts):
             waited=time.perf_counter()
             try:
@@ -1839,6 +1979,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 # justify an exact-full-utterance retrospective correction.
                 if len(clip)<=MAX_SAMPLE:
                     retain_guest_reference(c,observation,req.turn_id,world,digest,voiced*20)
+        associate_call_user(c,req.turn_id,heard,clean=True,voiced_ms=voiced*20)
         apply_late_label(c,req.turn_id)
         monitor_heard(c,req.turn_id,heard,clean=True,voiced_ms=voiced*20,native=c.recognition=='basira' and c.verified_turn)
         elapsed(c,req.turn_id,'speaker_routing_ms',routing_at)
@@ -1855,7 +1996,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             journal.save(c.profile,c.id,req.turn_id,heard)
             words = simple(heard)
             previous_words = next((turn["content"] for turn in reversed(history) if turn["role"]=="user"), "")
-            declined = refus_net(heard)
+            declined = refus_net(heard) or bool(fin_sujet(heard))
             explicit_past=historical_request(heard)
             if explicit_past:shared_followup=False
             resume = c.resume_due and not declined
@@ -2060,6 +2201,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     c.latest_vector=vectors[0]
                     claim=identite_declaree(texts[0],c.contact)
                     clip,frames=useful_speech(data)
+                    c.voice_takes.setdefault(req.turn_id,{'digest':hashlib.sha256(clip).hexdigest(),
+                        'raw_digest':digest,'frozen':False,'eligible':False,'clean_capture':True})
+                    while len(c.voice_takes)>40:c.voice_takes.pop(next(iter(c.voice_takes)))
                     scored=track_voice(c,c.latest_vector,req.turn_id,False)
                     if claim['decision']!='autre':
                         if c.owner_profile and scored['candidate']=='owner':
@@ -2080,7 +2224,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                             guest(c,claim.get('prenom'),declared=claim['decision']=='autre',vector=c.latest_vector,
                                   conflict=claim['decision']=='autre' and scored['candidate']=='owner')
                         else:
-                            overlap_neutral(c);c.name=claim.get('prenom')
+                            overlap_neutral(c,preserve_focus=True);c.name=claim.get('prenom')
                 else:
                     overlap_neutral(c)
                 if capture_owner:
@@ -2106,6 +2250,12 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     followup=c.fil.continues(row['text'])
                     c.fil.user(child,row['speaker_id'],row['name'],row['text'],verified=row['verified'],
                                source='separated_audio' if len(tracks)==2 else 'live_call')
+                    associate_call_user(c,child,row['text'],clean=state=='clean' and len(tracks)==1,
+                                        voiced_ms=useful_speech(track)[1]*20,vector=vectors[0] if state=='clean' else None)
+                    take=c.voice_takes.get(child)
+                    if take and take.get('clean_capture'):
+                        take.update(frozen=True,eligible=not capture_owner and claim['decision']!='autre')
+                        apply_late_label(c,child)
                     remember_language(c,row['text'])
                     c.worlds.share(row['text'])
                     if capture_owner:
@@ -2113,7 +2263,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                         c.owner_capture_proof={'profile':c.profile,'epoch':c.epoch,'revision':c.heard_revision,
                             'turn_id':child,'heard':row['text'],'digest':digest,'followup':followup,
                             'audio_revision':session['audio_revision']}
-                        if historical_request(row['text']) or cached_personal_context(c,row['text'],followup=followup) is None:
+                        if not fin_sujet(row['text']) and (historical_request(row['text']) or cached_personal_context(c,row['text'],followup=followup) is None):
                             queue_personal_read(c,child,row['text'],kind='history' if historical_request(row['text']) else 'quick')
                     monitor_heard(c,child,row['text'],clean=state=='clean',voiced_ms=len(track)//32,
                                   native=capture_native)
@@ -2158,7 +2308,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 if historical:
                     row=c.personal_cache.get((c.profile,c.epoch,'history',simple(heard)[:240]))
                     if row and time.monotonic()-row['at']<60:cached=(row['context'],row['subject'],row['at'])
-                if cached:context=cached[0] or {}
+                if fin_sujet(heard):context={}
+                elif cached:context=cached[0] or {}
                 else:
                     context,ms=await retrieve(c,MemoryRouter.query(heard),heard)
                     context=context or {}
@@ -2470,6 +2621,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         out['trace_write_failures']=trace.write_failures
         out['call_context']=call.fil.snapshot() if call else {}
         out['call_threads']=call.fil.threads(max_quotes=4) if call else []
+        last_words=next((row['text'] for row in reversed(call.fil.context()) if row['role']=='user'),'') if call else ''
+        out['call_dossiers']=call.dossiers.context(last_words) if call else []
+        out['dossier_state']=call.dossiers.snapshot() if call else {}
         out['call_memory']=call_memory_status(call)
         out['speaker_updates']=list(call.speaker_updates.values()) if call and call.phase!='termine' else []
         out['voice_tracking']={**call.voice_tracking,
