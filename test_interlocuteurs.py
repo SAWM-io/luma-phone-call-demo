@@ -100,8 +100,11 @@ class Handoff(unittest.TestCase):
     while not release.is_set():await asyncio.sleep(.005)
    return await original(pcm)
   with patch.object(self.mem,'identify',side_effect=delayed),patch.dict(os.environ,{'LUMA_VOICE_DEADLINE':'.03'}):
+   generated_before=len(self.model.sent)
    r=self.turn('Je reprends le dossier dont nous parlions ensemble.',1000,ms=3600)
-   self.assertNotEqual(r['identity'],'owner');self.assertFalse(self.model.sent[-1][2])
+   self.assertNotEqual(r['identity'],'owner')
+   self.assertTrue(all(not row[2] for row in self.model.sent[generated_before:]))
+   self.assertNotIn('ancien budget',r['say'])
    release.set()
    for _ in range(100):
     d=self.client.get('/api/supervision').json()

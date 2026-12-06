@@ -25,6 +25,7 @@ speaker speaker.preview speaker.scores speaker.changed speaker.verified
 speaker.native_receipt speaker.prefetch speaker.conflict speaker.assigned
 speaker.pending speaker.error speaker.native_error
 speaker.relabel speaker.relabelled speaker.reference
+speaker.sample speaker.recheck speaker.name_requested language.changed
 overlap.analysis overlap.gated
 memory.query memory.result memory.error memory.prefetch memory.confirmed
 memory.started memory.done memory.wait memory.cache memory.reuse memory.route
@@ -67,7 +68,7 @@ scope_changed speaker_changed topic_changed expired stale_scope unavailable
 pending cancelled verified_owner invalid_optional_annex kept_delivered_speech
 provider_timeout read_timeout deadline cache_hit cache_miss explicit_history
 shared_continuation cache_warm insufficient_audio ambiguous different_voice
-late_receipt matched missing_reference buffer_full io_error final_audio
+late_receipt matched missing_reference buffer_full io_error final_audio anonymous_speaker
 """.split())
 CODES = frozenset("""
 provider_timeout provider_network provider_blank_json provider_blank
@@ -78,6 +79,7 @@ cartesia_unavailable tts_unavailable dialogue_error generation_indisponible
 """.split()) | {f"{provider}_http_{status}" for provider in ("provider", "cartesia")
                   for status in (400,401,403,404,408,409,422,429,500,502,503,504)}
 ENUMS = {
+    "language": frozenset({'fr','en'}),
     "name": STAGES, "stage": STAGES, "phase": STAGES,
     "method": METHODS, "status": STATUS, "state": STATUS,
     "reason": REASONS, "decision": STATUS, "code": CODES,

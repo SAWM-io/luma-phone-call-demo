@@ -42,6 +42,19 @@ class TraceTest(unittest.TestCase):
         self.assertNotIn('state', row)
         self.assertEqual(stat.S_IMODE(t.path.stat().st_mode), 0o600)
 
+    def test_bilingual_voice_diagnostics_keep_only_metadata(self):
+        t=TraceAppel(self.root)
+        for kind in ('speaker.sample','speaker.recheck','speaker.name_requested','language.changed'):
+            row=t.event(kind,call_id='PRIVATE_SENTINEL',speaker_id='speaker_PRIVATE_SENTINEL',
+                        language='en',voiced_ms=3560,sample_ms=4000,reason='anonymous_speaker',
+                        text='PRIVATE_SENTINEL',name='PRIVATE_SENTINEL',audio=b'PRIVATE_SENTINEL')
+            self.assertEqual(row['type'],kind)
+            self.assertEqual(row['language'],'en')
+            self.assertEqual(row['voiced_ms'],3560)
+        self.assertNotIn('language',t.event('language.changed',language='PRIVATE_SENTINEL'))
+        t.flush()
+        self.assertNotIn('PRIVATE_SENTINEL',t.path.read_text())
+
     def test_per_call_snapshot_keeps_epochs_but_never_other_calls(self):
         t = TraceAppel(self.root, persist=False)
         t.event('speaker.changed', call_id='call-a', epoch=1, speaker_id='owner')

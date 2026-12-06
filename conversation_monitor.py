@@ -27,6 +27,8 @@ _HANDOFF=re.compile(
     r"(?:hand\s+you\s+over|pass\s+you\s+(?:over|on)|put\s+you\s+through|"
     r"introduce\s+(?:you\s+to\s+)?(?:someone|another person|my colleague|my friend))\b|"
     r"\b(?:i'm|i am)\s+(?:handing|passing)\s+you\s+over\b|"
+    r"\b(?:i(?:\s+am|'m)?|i(?:\s+will|'ll)|let\s+me)\s+"
+    r"(?:pass(?:ing)?|hand(?:ing)?)\s+(?:the\s+)?phone\s+(?:over\s+)?to\b|"
     r"\b(?:someone else|another person|my colleague|my friend)\s+"
     r"(?:will|is going to|would like to|wants to)\s+(?:speak|talk|take over|join)\b|"
     r"\b(?:i'll|i will|let me)\s+(?:get|let)\s+someone else\s+(?:speak|talk|take over|on the phone)\b"

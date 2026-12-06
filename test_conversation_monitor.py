@@ -228,7 +228,9 @@ class Handoffs(unittest.TestCase):
                      'Je vous repasse le téléphone.','Je rends la main à Luqman.',
                      "I'll hand you over to my colleague.","I'm going to introduce you to someone else.",
                      'Someone else will speak to you now.','My colleague is going to take over.',
-                     'I will let someone else talk now.']:
+                     'I will let someone else talk now.',
+                     'I am passing the phone to Alice; she is taking over now.',
+                     "I'll hand the phone over to Alice."]:
             with self.subTest(text=text):self.assertTrue(handoff_cue(text))
 
     def test_negated_quoted_reported_conditional_and_object_transfers_are_not_handoffs(self):
@@ -240,7 +242,10 @@ class Handoffs(unittest.TestCase):
                      'He said I will hand you over.','I was quoting "I will hand you over".',
                      "'I'll hand you over to my colleague.'",'Can I hand you over?',
                      'If I hand you over, what happens?',"I won't hand you over.",
-                     'Someone else spoke yesterday.']:
+                     'Someone else spoke yesterday.',
+                     'He said I am passing the phone to Alice.',
+                     'If I pass the phone to Alice, can she hear?',
+                     "I'm not passing the phone to Alice."]:
             with self.subTest(text=text):self.assertFalse(handoff_cue(text))
 
 

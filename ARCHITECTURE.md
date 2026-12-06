@@ -1,4 +1,12 @@
-# Luma real-time architecture · version 22
+# Luma real-time architecture · version 23
+
+## Bilingual continuity and temporary names
+
+Transcription language is not a speaker-matching input. The pinned local WeSpeaker extractor receives mono PCM16 at 16 kHz, with at least 700 ms of useful speech. Owner classification retains the 0.70 cosine floor and 0.06 all-competitor margin; a weak short sentinel can retry fuller audio from that same clean take. Native `voice_identify` receives audio, the enrolled entity and the wideband channel, without a language/name proof. Local cosine success does not establish native cross-language behavior.
+
+`NativeRechecks` allows fresh comparison for an eligible anonymous temporary voice even when it already matches its guest reference. This prevents the guest-cost optimization from indefinitely blocking owner recovery. Eligibility still requires clean original audio, no conflicting declared guest and at least three useful seconds. The call-local limiter allows at most three attempts per stable SID, twelve seconds apart, for at most eight voices; replayed audio cannot consume a new attempt under another SID. A reservation is permission to compare, not a result or private authorization. Native results retain exact audio, call, profile and freshness checks.
+
+`SpeakerNaming` is a separate bounded ask-once helper. Only a ready unnamed stable guest SID can reserve the short French/English question, including during an existing topic. A complete matching played sentence marks it heard; cancelled, partial or failed output does not. One unheard retry may occur after the fixed initial twelve-second deadline, with at most two attempts and no replay extension. Naming state is cleared with the call. English live self-introductions and a compatible short reply can label that followed guest; a declared name never verifies the owner, merges journals or opens private recall. Quoted/reported introductions and ordinary adjectives are not self-identification.
 
 ## Shared conversation memory and routing
 
@@ -123,6 +131,7 @@ Supervision buffers are bounded in RAM. Text events are filtered to the active c
 - `modele.py`: persistent async provider client, real SSE generation, open dialogue, grounded research context and configurable deadlines.
 - `memoire.py`: nonblocking read snapshots, shared transport, native TSST/Flashback, strict evidence integrity and detailed voice verdicts.
 - `memoire_appel.py`, `contexte_appel.py`, `dossiers_appel.py`: signed shared quotes/corrections, durable projections and profile bindings, attributed live threads and bounded topic hints.
+- `speaker_naming.py`, `speaker_recheck.py`, `identite.py`: playback-aware temporary names, bounded anonymous native retries and French/English declaration parsing.
 - `app.js`, `index.html`, `style.css`: partial transcription, response prefetch and scheduled playback, interruption metrics and the live console in the SAWM design.
 - `temps_reel.py`, `audio_flux.py`, `transcrire_flux.swift`, `recherche.py`: orchestration primitives, local streaming STT and read-only specialists.
 - `lancer.py`, launcher scripts, setup files: version-aware deployment and standalone setup.
@@ -130,7 +139,7 @@ Supervision buffers are bounded in RAM. Text events are filtered to the active c
 
 ## Historical component notes
 
-The versioned sections below record earlier behavior and measurements. Current v22 scope, overlap handling, thresholds and cache/proof rules above take precedence over superseded implementation descriptions.
+The versioned sections below record earlier behavior and measurements. Current v23 scope, overlap handling, thresholds and cache/proof rules above take precedence over superseded implementation descriptions.
 
 ## Version 8 additions
 

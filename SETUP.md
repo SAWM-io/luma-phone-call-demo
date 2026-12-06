@@ -123,7 +123,7 @@ These are time budgets, not latency promises. The first sentence can play before
 
 ## Upgrade and rollback
 
-End the local call before upgrading. Install pinned requirements, rebuild the Swift helpers when their sources changed, then run `./Start.command`. The v22 launcher recognizes versions 1–21, verifies that the listening process belongs to this exact checkout and OS user, and replaces the older local simulator. It reuses an existing v22 service. The owner profile and private journal are preserved; the production Basira service is separate. Do not run a second copy against the same profile for benchmarks.
+End the local call before upgrading. Install pinned requirements, rebuild the Swift helpers when their sources changed, then run `./Start.command`. The v23 launcher recognizes versions 1–22, verifies that the listening process belongs to this exact checkout and OS user, and replaces the older local simulator. It reuses an existing v23 service. The owner profile and private journal are preserved; the production Basira service is separate. Do not run a second copy against the same profile for benchmarks.
 
 The **Chronologie des traitements** panel and **Télécharger les logs de cet appel** export show metadata-only stage timings across speaker changes. Private rotating files are `trace-appel.jsonl` and `trace-appel.1.jsonl` under the state directory, capped at 512 KiB each with mode 0600. Logging failure increments a diagnostic counter and never stops speech. Do not publish the separate service log or journal as a substitute for this sanitized export.
 
@@ -137,11 +137,15 @@ On an existing SAWM Mac, the pinned legacy WeSpeaker runtime is reused automatic
 
 `LUMA_HISTORY_DEADLINE` controls the foreground wait for an explicit historical lookup (4 seconds by default). Recent verified local episodes remain usable while Cloud ingestion or a deep recall is pending. A lookup can search at most 320 native evidence items; the console's coverage metadata records truncation. No claim is made to retrieve an unlimited corpus in one request.
 
+Version 23 uses the same speaker model for French and English; selecting an ASR locale does not enroll or verify a different identity. An anonymous matched guest can receive a fresh native owner comparison on clean speech with at least three useful seconds, at most three attempts per SID with a twelve-second cooldown in this call. Short, mixed, replayed or conflicting declared-guest samples cannot bypass those checks. This needs no new model download and does not create persistent guest profiles.
+
 ### Provider recovery and speaker handoff
 
 `LUMA_ATTEMPT_DEADLINE=3.5` bounds each of at most two generation attempts. The second uses plain spoken text to avoid repeating a broken JSON-format response. Only complete text actually received is retained after a partial failure; provider availability is not guaranteed. `test_stream_resilience.py` injects blank JSON, malformed/truncated replies, disconnects, invalid credentials and cancellation. `test_interlocuteurs.py` covers named guests, owner return, temporary-guest return, short-take accumulation and private-memory isolation.
 
 On the phone, let the original speaker be verified, have another consenting speaker answer, then return without saying the original name. Also test a call initially answered by the guest. The current-speaker panel and per-turn provider diagnostics show what actually happened. Call participants not enrolled in Basira retain temporary contexts only for that call.
+
+When a stable anonymous voice is ready, Luma may ask “What should I call you?” or “Comment souhaitez-vous que je vous appelle ?”, including during the current subject. A fully played question is asked only once; one unheard retry is allowed after twelve seconds. English replies such as “My name is Alice” label that temporary voice but never prove owner identity. Sample diagnostics show language, useful speech and embedding availability so an ASR failure can be distinguished from a speaker comparison failure.
 
 
 ## Experimental two-voice overlap

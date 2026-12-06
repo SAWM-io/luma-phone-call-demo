@@ -1,5 +1,17 @@
 # Validation · 6 December 2026
 
+## Version 23 · cross-language diagnostics and stable guest naming
+
+The full Python suite passed **554 tests in 29.823 seconds, with one optional native-language test skipped**. Full and progressive Chrome regressions passed with zero JavaScript errors, using simulated services and synthetic microphone input. The optional installed FR/EN file/stream ASR check passed separately in 2.600 seconds on its standard synthetic fixtures; that result is separate from the accented-Thomas semantic failure below.
+
+[The local synthetic receipt](essais/voix-fr-en-v23.json) uses the real installed WeSpeaker extractor, a French Thomas reference, a distinct French sentence, two English sentences from the same Thomas engine, and Amélie/Samantha negative controls. Full French-to-English cosines were 0.95055 and 0.91907; the distinct French control scored 0.93663. Both English one-second and 1.4-second tails retained the owner candidate with the existing all-competitor margin. Every 700 ms tail contained less than 700 ms of useful speech and correctly abstained, as did a 600 ms and a silence control. The different engines did not match the owner. Guest-control full clips also served as their own guest references, so those self-matches are not independent guest-recognition trials.
+
+The same Thomas English PCM was passed to real installed English ASR. Its transcript retained “conversation” but missed the expected “budget” and “condition” keywords; this semantic check **failed**. Thomas is a French engine reading English, not a naturally bilingual human. The receipt preserves this failure alongside the successful local voice comparisons rather than treating transcription and identification as one result. Peak temporary audio storage was 329,626 bytes; no model download, physical microphone, human recording, provider call, personal-memory operation or native Basira identification occurred.
+
+Controller tests use simulated native services to exercise anonymous-to-owner recovery, exact-sample/freshness gates, at least three useful seconds, a maximum of three native retries per SID, twelve-second cooldown and replay refusal. Naming tests cover ready unnamed voices during a topic, full-playback acknowledgement, one delayed unheard retry, cancellation, per-voice bounds, declarations and reset. English declaration parsing and temporary labels do not establish owner identity or private-memory permission. These are control-flow tests, not evidence that the actual native backend recognizes bilingual humans.
+
+Earlier v22 ASR and v21 voice receipts below remain historical experiments with different fixtures. This v23 diagnostic does not establish a population error rate, native cross-language accuracy, a real-human result or physical telephone end-to-end latency.
+
 ## Version 22 · durable attributed conversations and bilingual control
 
 The final full Python run passed **512 tests in 29.833 seconds, with one optional native-language test skipped**. That native test passed separately in 4.203 seconds. Full and progressive Chrome regressions passed with zero JavaScript errors, including the English “Hello” opening, provisional labels without private authority, historical attribution correction and topic status.

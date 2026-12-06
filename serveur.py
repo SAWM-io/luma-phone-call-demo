@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from memoire import ConfirmationDefinitive, ErreurMemoire, Memoire, close_transport
 from modele import ErreurGeneration, Modele
 from voix_cartesia import creer_voix, ErreurVoix
-from identite import CONTACT_EXEMPLE, identite_declaree, simple
+from identite import CONTACT_EXEMPLE, identite_declaree, simple, meme_prenom
 from expression import Ton, hesitation, refus_net, fin_sujet, Replique
 import numpy as np
 import experience_luma
@@ -41,6 +41,8 @@ from contexte_appel import FilAppel, historical_request
 from trace_appel import TraceAppel
 from conversation_monitor import ConversationMonitor, handoff_cue
 from dossiers_appel import DossiersAppel
+from speaker_naming import SpeakerNaming
+from speaker_recheck import NativeRechecks
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_STATE = Path.home() / "Library/Application Support/SAWM/Appel local"
@@ -173,6 +175,10 @@ class Call:
     fil: FilAppel = field(default_factory=FilAppel)
     dossiers: DossiersAppel = field(default_factory=DossiersAppel)
     shared_focus: dict = field(default_factory=dict)
+    naming: SpeakerNaming = field(default_factory=SpeakerNaming)
+    name_target: str | None = None
+    native_rechecks: NativeRechecks = field(default_factory=NativeRechecks)
+    native_recheck_lane: str | None = None
     private_snapshot: dict = field(default_factory=dict)
     streamed_turns: dict = field(default_factory=dict)
     voice_takes: dict = field(default_factory=dict)
@@ -434,6 +440,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             except Exception:supervision.event('call_memory.amend',call_id=c.id,status='unavailable')
         def heard(row):
             if row.get('role')=='user':c.heard_revision+=1
+            elif row.get('role')=='assistant':c.naming.delivered(row['turn_id'],row['text'])
             c.dossiers.observe({**row,'sequence':c.shared_sequence_offset+row['sequence']})
             c.shared_sequence=max(c.shared_sequence,c.shared_sequence_offset+row['sequence'])
             if call_memory is None or not call_memory_ready:return
@@ -485,6 +492,48 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     def repeat_line(c):
         return 'Could you say that again, please?' if c.language=='en' else 'Vous pouvez répéter, s’il vous plaît ?'
+
+    def native_anonymous_recheck(c,sid,clip,voiced_ms):
+        # This lane remembers only retry cost after attribution abstains. It
+        # never restores a speaker, profile, name or personal-memory scope.
+        if sid in c.worlds.guests:c.native_recheck_lane=sid
+        else:sid=c.native_recheck_lane
+        # Without a tracked anonymous voice, retain the existing fresh native
+        # proof path (also used when local embeddings are unavailable).
+        if sid is None:return True
+        world=c.worlds.guests.get(sid)
+        eligible=bool((c.reprise or c.owner_profile) and (world is None or
+            not world.claimed_other and not world.conflict_owner and not world.owner_reference
+            and (not world.name or meme_prenom(world.name,c.contact))))
+        allowed=c.native_rechecks.reserve(sid,hashlib.sha256(clip).hexdigest(),useful_ms=voiced_ms,eligible=eligible)
+        if allowed:supervision.event('speaker.recheck',call_id=c.id,turn_id=c.turn_id,speaker_id=sid,
+            state='started',voiced_ms=voiced_ms,language=c.language,reason='anonymous_speaker')
+        return allowed
+
+    def guest_name_question(c,tid,text):
+        world=c.worlds.guests.get(c.worlds.active)
+        if not world or c.identity!='guest' or c.verified_turn or fin_sujet(text) or handoff_cue(text):return None
+        ready=world.voiced>=150 or any(row.get('speaker_id')==world.key and row.get('ready')
+                                       for row in c.voice_bank.view())
+        question=c.naming.reserve(world.key,tid,ready=bool(ready),name=world.name,language=c.language,
+                                  suppressed=c.overlap_state.get('status') not in (None,'clean'))
+        if question:c.name_target=world.key;c.asked_name=True
+        if question:supervision.event('speaker.name_requested',call_id=c.id,turn_id=tid,speaker_id=world.key,language=c.language)
+        return question
+
+    def bind_short_name_reply(c,claim,vector,voiced_ms):
+        world=c.worlds.guests.get(c.name_target)
+        if (not world or not c.asked_name or not c.naming.heard(world.key)
+                or not claim.get('prenom') or voiced_ms>=700):return False
+        if vector is not None or c.shared_focus.get('speaker_id')!=world.key:return False
+        world.name=claim['prenom'];world.claimed_other=claim['decision']=='autre'
+        cancel_personal_reads(c)
+        if c.worlds.active!=world.key:c.epoch+=1
+        c.worlds.active=world.key;c.identity='guest';c.profile='';c.verified_turn=False
+        c.name=world.name;c.recognition='declared_guest';c.current=list(world.history)
+        c.asked_name=False;c.name_target=None;c.naming.declared(world.key)
+        name_live_speaker(c,world.key,world.name)
+        return True
 
     async def transcribe(c,data):
         token=CALL_LANGUAGE.set(c.language)
@@ -564,6 +613,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         if completion:
             if c.language=='en':return Replique('Very well. Have a good day.' if completion=='farewell' else 'All right, we can leave it there.','chaleureux')
             return Replique('Très bien, bonne journée à vous.' if completion=='farewell' else 'Très bien, on en reste là.','chaleureux')
+        question=guest_name_question(c,tid,query) if opts.get('guest') is True else None
+        if question:return Replique(question,'curieux')
         threads=c.fil.threads(query=query,max_speakers=4,max_quotes=3)
         for thread in threads:
             for quote in thread['quotes']:quote['text']=quote['text'][:600]
@@ -618,6 +669,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             CALL_EVIDENCE.reset(evidence_token);CALL_THREADS.reset(threads_token);CALL_DOSSIERS.reset(dossier_token)
 
     def name_live_speaker(c,speaker,label):
+        world=c.worlds.guests.get(speaker)
+        if world:world.name=label
+        c.naming.declared(speaker)
+        if c.name_target==speaker:c.name_target=None;c.asked_name=False
         for old_tid in c.fil.name_speaker(speaker,label):
             c.speaker_updates[old_tid]={'turn_id':old_tid,'speaker_id':speaker,'name':label,
                 'verified':False,'source':'stable_guest_name','recognition':'local_guest'}
@@ -786,7 +841,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     @app.get("/api/ligne")
     async def line():
-        return {"service":"sawm-appel-vocal-local","version":22}
+        return {"service":"sawm-appel-vocal-local","version":23}
 
     @app.get("/api/status")
     async def status():
@@ -844,6 +899,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             c.owner_profile=''
             c.owner_capture_proof.clear();c.response_owner_proofs.clear();c.monitor.reset()
             c.fil.clear();c.private_snapshot.clear();c.shared_focus.clear();c.dossiers.clear()
+            c.naming.clear();c.native_rechecks.clear();c.name_target=None
+            c.native_recheck_lane=None
             c.streamed_turns.clear()
             c.voice_takes.clear();c.speaker_updates.clear()
             c.worlds.clear()
@@ -1245,7 +1302,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             c.voice_check=None;c.resume_read=None;c.recall_context=None
             c.read_subject='';c.recall_subject='';c.resume_due=False;c.turns_since_recall=0
             c.guest_introduced=True
-            if first_introduction:return f"Ah, je croyais parler à {c.contact} ! C’est Luma. À qui ai-je le plaisir de parler ?"
+            if first_introduction:
+                if c.language=='en':return "Hello, I'm Luma. What should I call you?"
+                return f"Ah, je croyais parler à {c.contact} ! C’est Luma. À qui ai-je le plaisir de parler ?"
             return ''
         world.claimed_other=world.claimed_other or declared
         c.declared_other=declared
@@ -1463,6 +1522,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         if len(items)==2:updates=c.voice_bank.observe_pair(items,turn_id=tid,start_ms=start_ms,end_ms=end_ms)
         else:updates=c.voice_bank.observe_single(items[0],turn_id=tid,start_ms=start_ms,end_ms=end_ms)
         if promote:retain_live_guests(c,updates)
+        for update in updates:
+            world=c.worlds.guests.get(update.get('candidate_id') or update.get('speaker_id'))
+            if world and world.name:update['name']=world.name
         return vectors,updates
 
     async def inspect_audio(c,tid,payload):
@@ -1541,7 +1603,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                             and not prior_session.get('had_voice_change') and not prior_session.get('handoff_announced')
                             and len(watch)<len(payload)):
                         fuller,full_frames=useful_speech(payload)
-                        if full_frames>frames and full_frames>=70:
+                        if full_frames>frames and full_frames>=35:
                             full_vector=await observe_voice(c,fuller,tid)
                             if not live_valid(c,tid,token):return
                             full_score=track_voice(c,full_vector,tid,True)
@@ -1817,7 +1879,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         brief_pickup = not heard and c.identity=="pending" and not c.current and 4 <= voiced < 55
         if not heard and not brief_pickup:
             raise HTTPException(422, "Je n’ai pas entendu. Vous pouvez reprendre ?")
-        claim = identite_declaree(heard, c.contact, reponse_prenom=c.identity=="guest" and c.asked_name)
+        claim = identite_declaree(heard, c.contact, reponse_prenom=c.identity=="guest" and c.asked_name
+                                 and (c.naming.heard(c.name_target) if c.name_target else True))
         waited=time.perf_counter()
         try:c.latest_vector=await asyncio.wait_for(asyncio.shield(observation),.75)
         except TimeoutError:c.latest_vector=None
@@ -1860,8 +1923,19 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         routing_at=time.perf_counter()
         verdict=await local_verdict(c,clip,c.latest_vector) if voiced>=35 else {'decision':'uncertain','score':None}
         scores=track_voice(c,c.latest_vector,req.turn_id,False)
+        supervision.event('speaker.sample',call_id=c.id,turn_id=req.turn_id,epoch=c.epoch,
+            sample_ms=len(data)//32,voiced_ms=voiced*20,state='ready' if c.latest_vector is not None else 'unavailable',
+            reason='none' if c.latest_vector is not None else 'insufficient_audio' if voiced<35 else 'unavailable',language=c.language)
+        bound_reply=bind_short_name_reply(c,claim,c.latest_vector,voiced*20)
+        routing_session=c.live_sessions.get(req.turn_id) or {}
+        routing_blocked=bool(handoff_cue(heard) and verdict['decision']!='match' or routing_session.get('handoff_announced')
+                             or routing_session.get('had_voice_change') or routing_session.get('had_overlap'))
         if verdict['decision']=='different' and c.voice_anchor is not None:c.owner_left=True
-        if declared_other:
+        if routing_blocked:
+            overlap_neutral(c)
+        elif bound_reply:
+            say=''
+        elif declared_other:
             # A contradictory declaration closes private context for this voice, but never disables future checks.
             conflict=verdict['decision']=='match'
             if voiced>=150 and c.voice_anchor is None and c.voice_check is None and (c.reprise or c.owner_profile):
@@ -1877,15 +1951,16 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 (resemblance(c.latest_vector,w.anchors or [w.anchor]) or 0)>=.70 for w in aliases))
             conflict=bool(claim['decision']!='meme' and not c.owner_left and
                           (alias_match or world and world.conflict_owner and not guest_changed))
+            recheck_sid=scores['candidate'] if scores['candidate'] in c.worlds.guests else c.worlds.active
             accepted=None
             if verdict['decision']=='match' and not conflict:
                 c.voice_score=verdict['score']
                 if await restore_owner(c):accepted=True
-            elif scores['candidate'] in c.worlds.guests and not conflict and c.voice_anchor is not None:
+            elif not conflict and not native_anonymous_recheck(c,recheck_sid,clip,voiced*20):
                 # A separated local guest match keeps its call-local reference and
                 # does not repeat a remote owner comparison on every long sentence.
                 accepted=False
-            elif c.identity in ('owner','guest') and voiced>=150 and len(clip)>=96000:
+            elif not conflict and c.identity in ('owner','guest') and voiced>=150 and len(clip)>=96000:
                 before=(c.identity,c.profile,c.epoch)
                 t=time.perf_counter()
                 native_checked_this_turn=True
@@ -1949,7 +2024,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 followed_guest=bool(c.voice_anchor is not None and scores['candidate']==world.key
                                     and not world.conflict_owner and not world.owner_reference)
                 if (not world.conflict_owner and not native_checked_this_turn and world.voiced>=150
-                        and not followed_guest and len(world.sample)-world.checked_bytes>=96000):
+                        and not followed_guest and len(world.sample)-world.checked_bytes>=96000
+                        and native_anonymous_recheck(c,world.key,bytes(world.sample),world.voiced*20)):
                     sample=bytes(world.sample);world.checked_bytes=len(sample)
                     try:matched=await asyncio.wait_for(identify(c,sample),setting('LUMA_VOICE_DEADLINE',2.5))
                     except (ErreurMemoire,TimeoutError):matched=None
@@ -1970,9 +2046,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                    c.contact if c.verified_turn else c.name or 'Voix non attribuée',heard,verified=c.verified_turn)
         take=c.voice_takes[req.turn_id];world=c.worlds.guests.get(c.worlds.active)
         if registered:
-            take.update(frozen=True,eligible=not c.verified_turn and not c.name and not declared_other
+            take.update(frozen=True,eligible=not routing_blocked and not c.verified_turn and not c.name and not declared_other
                         and not (world and (world.claimed_other or world.conflict_owner)))
-            if c.identity=='guest':
+            if c.identity=='guest' and not routing_blocked:
                 if world:take['guest_world']=world.key
                 else:take['unassigned_guest']=True
                 # The local worker observes at most 12 seconds. Its prefix cannot
@@ -2199,16 +2275,20 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 if (state=='clean' and len(tracks)==1 and not session.get('had_overlap') and not session.get('had_voice_change')
                         and not session.get('handoff_announced') and not handoff_cue(texts[0])):
                     c.latest_vector=vectors[0]
-                    claim=identite_declaree(texts[0],c.contact)
+                    claim=identite_declaree(texts[0],c.contact,reponse_prenom=c.asked_name and c.naming.heard(c.name_target))
                     clip,frames=useful_speech(data)
+                    bound_reply=bind_short_name_reply(c,claim,c.latest_vector,frames*20)
                     c.voice_takes.setdefault(req.turn_id,{'digest':hashlib.sha256(clip).hexdigest(),
                         'raw_digest':digest,'frozen':False,'eligible':False,'clean_capture':True})
                     while len(c.voice_takes)>40:c.voice_takes.pop(next(iter(c.voice_takes)))
                     scored=track_voice(c,c.latest_vector,req.turn_id,False)
-                    if claim['decision']!='autre':
+                    world=c.worlds.guests.get(c.worlds.active)
+                    identity_conflict=bool(world and world.conflict_owner and not c.owner_left and claim['decision']!='meme')
+                    recheck_sid=scored['candidate'] if scored['candidate'] in c.worlds.guests else c.worlds.active
+                    if claim['decision']!='autre' and not identity_conflict:
                         if c.owner_profile and scored['candidate']=='owner':
                             capture_owner=await restore_owner(c)
-                        elif frames>=150 and (not c.voice_anchor or scored['candidate'] not in c.worlds.guests):
+                        elif frames>=150 and native_anonymous_recheck(c,recheck_sid,clip,frames*20):
                             try:
                                 profile,_=await asyncio.wait_for(check_sample(c,clip,False),setting('LUMA_VOICE_DEADLINE',2.5))
                                 active(c.id)
@@ -2220,7 +2300,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                         sid=updates[0].get('speaker_id');refs=c.voice_bank.references(sid) if sid else ()
                         if sid and refs and sid not in c.worlds.guests and len(c.worlds.guests)<8:
                             c.worlds.guests[sid]=Monde(sid,name=claim.get('prenom'),anchor=refs[0],anchors=list(refs))
-                        if scored['candidate'] in c.worlds.guests or claim['decision']=='autre' and not updates[0].get('speaker_id'):
+                        if bound_reply:pass
+                        elif scored['candidate'] in c.worlds.guests or claim['decision']=='autre' and not updates[0].get('speaker_id'):
                             guest(c,claim.get('prenom'),declared=claim['decision']=='autre',vector=c.latest_vector,
                                   conflict=claim['decision']=='autre' and scored['candidate']=='owner')
                         else:
@@ -2230,6 +2311,11 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                 if capture_owner:
                     learn_clean_owner(c,req.turn_id,vectors[0],frames*20,clean=state=='clean')
                 for index,(track,text,update) in enumerate(zip(tracks,texts,updates),1):
+                    useful_ms=useful_speech(track)[1]*20
+                    supervision.event('speaker.sample',call_id=c.id,turn_id=req.turn_id,epoch=c.epoch,
+                        sample_ms=len(track)//32,voiced_ms=useful_ms,
+                        state='ready' if vectors[index-1] is not None else 'unavailable',
+                        reason='none' if vectors[index-1] is not None else 'insufficient_audio' if useful_ms<700 else 'unavailable',language=c.language)
                     sid=update.get('speaker_id');candidate=update.get('candidate_id')
                     world=c.worlds.guests.get(candidate)
                     label=update.get('name') or (c.contact if candidate=='owner' else world.name if world and world.name else
@@ -2345,17 +2431,26 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     old=next(iter(c.response_cache));c.response_cache.pop(old);c.response_owner_proofs.pop(old,None)
                 return result
             context=c.fil.context();say='Je vous écoute, que souhaitez-vous reprendre ?';ton='pose'
+            world=None;name=None;matched=False;actual=False
             if any(row['role']=='user' for row in context):
                 shared=CALL_CONTEXT.set(tuple(context));external=EXTERNAL.set(())
-                speaker=SPEAKER.set({'speaker_id':'unknown','verified_name':None,'declared_name':None,
-                    'recognition':'unassigned','attribution_tour':'unassigned','memory_scope':'call/shared',
-                    'presentation_deja_faite':True,'nom_deja_demande':False,
+                last=next((row for row in reversed(context) if row['role']=='user'),{})
+                sid=last.get('speaker_id');world=c.worlds.guests.get(sid)
+                if world is None:
+                    sid=last.get('candidate_speaker_id');world=c.worlds.guests.get(sid)
+                actual=bool(world and last.get('speaker_id')==world.key and c.worlds.active==world.key)
+                name=world.name if actual else None
+                matched=actual and comparer(c.latest_vector,c.owner_references,c.worlds.guests.values())['candidate']==world.key
+                speaker=SPEAKER.set({'speaker_id':sid if actual else 'unknown','verified_name':None,'declared_name':name,
+                    'recognition':'local_guest' if matched else 'declared_guest' if name else 'unassigned',
+                    'attribution_tour':'guest_voice_match' if matched and name else 'name_declared' if name else 'unassigned','memory_scope':'call/shared',
+                    'presentation_deja_faite':True,'nom_deja_demande':c.asked_name,
                     'suivi_conversation':c.monitor.snapshot(),'contexte_partage_appel':list(c.worlds.topics)})
                 c.phase='reponse';begun=time.perf_counter()
                 try:
                     response=await express(c,req.turn_id,[],"Répondez aux dernières interventions entendues dans cet appel, en tenant compte de leurs attributions et des questions encore ouvertes.",
                                           [],False,_call_query=next((row['text'] for row in reversed(context) if row['role']=='user'),''),
-                                          name=None,guest=True,ton_precedent=c.last_tone)
+                                          name=name,guest=True,ton_precedent=c.last_tone)
                     say,ton=response.texte,response.ton
                 finally:
                     CALL_CONTEXT.reset(shared);SPEAKER.reset(speaker);EXTERNAL.reset(external)
@@ -2365,8 +2460,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             result={'heard':'','say':say,'ton':ton,'identity':'guest','enrolled_now':False,'recall_ms':None,
                     'segment_id':c.fil.propose(req.turn_id,say),'call_context':c.fil.snapshot(),
                     'voice_tracking':{'state':'uncertain','provisional':True,'assigned_speaker':None},
-                    'speaker_state':'uncertain','memory_write':'temporary','speaker_id':None,'speaker_name':None,
-                    'recognition':'unassigned','speaker_scope':'call/shared','separated_transcripts':[]}
+                    'speaker_state':'known' if matched else 'uncertain','memory_write':'temporary',
+                    'speaker_id':world.key if actual else None,'speaker_name':name,
+                    'recognition':'local_guest' if matched else 'declared_guest' if name else 'unassigned',
+                    'speaker_scope':'call/shared','separated_transcripts':[]}
             c.response_cache[req.turn_id]=result
             while len(c.response_cache)>32:c.response_cache.pop(next(iter(c.response_cache)))
             return result
@@ -2408,7 +2505,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     if isinstance(exc,asyncio.CancelledError) and c.voice_check:
                         c.voice_check.cancel();c.voice_check=None
                         c.sample.clear();c.voiced_frames=0;c.frozen=False
-                    if isinstance(exc,asyncio.CancelledError):c.fil.discard(req.turn_id)
+                    if isinstance(exc,asyncio.CancelledError):c.fil.discard(req.turn_id);c.naming.cancel(req.turn_id)
                     logging.getLogger("uvicorn.error").warning(
                         "Appel local %s phase=%s issue=%s duree_ms=%d",
                         time.strftime("%Y-%m-%d %H:%M:%S"), c.phase, type(exc).__name__,
@@ -2440,7 +2537,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
             if c.live_scan and not c.live_scan.done() and c.live_scan.get_name()=='speaker_'+req.turn_id:c.live_scan.cancel()
             for key in list(c.live_cache):
                 if key[0]==req.turn_id:c.live_cache.pop(key,None)
-        if req.turn_id:c.fil.discard(req.turn_id)
+        if req.turn_id:c.fil.discard(req.turn_id);c.naming.cancel(req.turn_id)
         if req.turn_id and c.turn_id==req.turn_id and c.voice_check:
             c.voice_check.cancel();c.voice_check=None
             c.sample.clear();c.voiced_frames=0;c.frozen=False

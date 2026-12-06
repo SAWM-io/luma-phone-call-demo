@@ -4,7 +4,13 @@ A SAWM voice-agent demo powered by Basira. Talk naturally, interrupt Luma, drop 
 
 **Try it:** [Mac setup](SETUP.md), then open `http://127.0.0.1:8791`. Select **Français ou langue du rappel**, **Français** or **English** before the call, choose **Faire sonner**, **Décrocher**, and allow microphone access. Existing voice profiles are preserved. A new profile requires consent. Spoken French/English language requests also work during the call. Repository documentation is English.
 
-## Current release · version 22
+## Current release · version 23
+
+French/English speech uses the same local speaker matcher, independently of transcription language. An anonymous stable voice can receive a bounded fresh native comparison instead of remaining permanently in a temporary guest group: at least three useful seconds, at most three retries per voice and a twelve-second cooldown, all within this call. No name or language choice counts as identity proof.
+
+Once an anonymous voice is ready, Luma can briefly ask what to call that person even when a business topic is already underway. The question is remembered as asked only after complete playback; an unheard question has one delayed retry. English self-introductions and short name replies label the followed temporary voice without opening owner memory. Topic quotes and identity authorization remain separate.
+
+[The local v23 receipt](essais/voix-fr-en-v23.json) matched a French Thomas reference to two English sentences from that same synthetic engine at 0.95055 and 0.91907. Different synthetic voices did not match the owner. However, actual English ASR on that accented Thomas fixture missed the expected budget/condition keywords. This is a limited local diagnostic, not native Basira or real-human bilingual recognition validation.
 
 Shared conversation memory now retains finalized heard words and playback-confirmed Luma sentences with speaker provenance. Unknown voices remain unknown, with any candidate recorded separately. Signed, append-only attribution corrections can improve a label without rewriting the original quote or granting private access. Speaker and topic partitions are logical views inside the conversation's Basira `monde`; they are not new persistent guest voice profiles.
 
@@ -14,7 +20,7 @@ The bounded topic index separates identifiers and subjects such as an invoice, t
 
 The existing adaptive single/switch/multiple-voice monitor, original-audio overlap guard, bounded continuity hold and immutable owner-reference rules remain in force. Provisional labels and absence of another detected voice never authorize private memory. A new take invalidates response proof; only fresh exact verification can reopen personal context. Existing personal journals are preserved.
 
-The final Python run passed **512 tests in 29.833 seconds, with one optional native-language test skipped**; that test passed separately. Full and progressive Chrome regressions passed with zero JavaScript errors. The v22 memory qualification uses fake SDK services and real local SQLite; [native bilingual ASR checks](essais/audio-fr-en-v22.json) use installed Apple engines and synthetic speech. No new Cloud call, real-human recognition or telephone end-to-end latency result is claimed. Access remains limited to 48 hours, which is not remote deletion. See [validation](VALIDATION.md) and [setup](SETUP.md#shared-call-memory) for scope and forgetting. Earlier receipts retain their original scope.
+The Python suite passed 554 tests (one optional native-language test skipped and passed separately); full and progressive Chrome checks passed with zero JavaScript errors. Controller recovery/naming checks use simulated native services; the v23 acoustic experiment uses real installed WeSpeaker and Apple ASR without a Cloud call, microphone or human recording. Earlier [v22 bilingual ASR checks](essais/audio-fr-en-v22.json) and memory results retain their historical scope. Access remains limited to 48 hours, which is not remote deletion. See [validation](VALIDATION.md) and [setup](SETUP.md#shared-call-memory) for results, limits and forgetting. No telephone end-to-end latency or population recognition guarantee is claimed.
 
 ## Release history
 

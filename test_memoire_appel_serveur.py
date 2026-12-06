@@ -161,7 +161,7 @@ class CallMemoryController(unittest.TestCase):
         self.assertNotIn('connected',report['call_memory'])
         self.assertFalse(report['call_memory']['expiry_deletes_remote'])
         self.assertEqual(len(report['call_threads']),1)
-        self.assertEqual(self.client.get('/api/ligne').json()['version'],22)
+        self.assertEqual(self.client.get('/api/ligne').json()['version'],23)
 
     def test_forget_reports_partial_remote_failure_and_can_retry(self):
         self.listen('heard');old=self.cid;self.new_call();self.listen('new')
@@ -233,10 +233,12 @@ class CallMemoryController(unittest.TestCase):
             self.known_owner()
             self.listen('guest_after_owner',2000)
             before=(len(self.mem.compares),len(self.mem.reads),len(self.mem.writes))
+            generated_before=len(self.model.calls)
             result=self.turn(fixture.audio(2000,1400))
             self.assertEqual(result['identity'],'guest');self.assertEqual(result['speaker_id'],sid)
             self.assertEqual((len(self.mem.compares),len(self.mem.reads),len(self.mem.writes)),before)
-            self.assertNotIn('PRIVATE_OWNER_FIXTURE',str(self.model.calls[-1]))
+            self.assertNotIn('PRIVATE_OWNER_FIXTURE',str(self.model.calls[generated_before:]))
+            self.assertNotIn('PRIVATE_OWNER_FIXTURE',result['say'])
 
 
 if __name__=='__main__':unittest.main()
