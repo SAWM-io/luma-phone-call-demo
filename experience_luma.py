@@ -44,7 +44,7 @@ def contexte(fichier, profil, appel, tour, paroles, rappels):
         for src in json.loads(archive):
             sources[src["id"]]={k:src[k] for k in ("id","texte","type")}
     for source in rappels:
-        sources[source["id"]] = {"id":source["id"],"texte":source["texte"],"type":"rappel_basira"}
+        sources[source["id"]] = {"id":source["id"],"texte":source["texte"],"type":source.get("type","rappel_basira")}
     cle = hashlib.sha256(json.dumps([profil,appel,tour]).encode()).hexdigest()[:24]
     courant = "parole_"+cle
     sources[courant] = {"id":courant, "texte":paroles[:1600], "type":"parole_du_tour"}

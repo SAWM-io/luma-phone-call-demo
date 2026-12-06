@@ -1,0 +1,27 @@
+{
+  "synthetic_context_only": true,
+  "real_flash_provider": true,
+  "physical_microphone": false,
+  "basira_calls": 0,
+  "owner_identity_simulated": true,
+  "private_memories_sent": false,
+  "results": [
+    {
+      "language": "en",
+      "question": "Do you still know who you are talking to?",
+      "reply": "Yes, I'm following Camille in this call, and we were on the Luxembourg project, with the 85,000 euro budget and the 5 percent reserve.",
+      "expected_semantics_present": true,
+      "model_component_ms": 963.0
+    },
+    {
+      "language": "fr",
+      "question": "On continue sur le Luxembourg : quel budget et quelle réserve avions-nous fixés ?",
+      "reply": "Oui, on avait noté 85 000 euros avec une réserve de 5 %, soit 4 250 euros. Vous voulez vérifier ce montant ou l'ajuster ?",
+      "expected_semantics_present": true,
+      "model_component_ms": 831.4
+    }
+  ],
+  "limitations": [
+    "Checks generated text with synthetic call context, not human speaker recognition or telephone end-to-end latency."
+  ]
+}

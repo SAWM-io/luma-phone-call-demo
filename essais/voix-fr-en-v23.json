@@ -1,0 +1,893 @@
+{
+  "synthetic_audio_only": true,
+  "same_engine_across_languages": true,
+  "cross_language_human_speaker_claim": false,
+  "physical_microphone_used": false,
+  "human_recordings_used": false,
+  "provider_api_requests": 0,
+  "native_identity_backend_called": false,
+  "personal_memory_operations": 0,
+  "models_downloaded": false,
+  "model_sha256": "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b",
+  "scratch_peak_bytes": 329626,
+  "component_processing_only": true,
+  "reference_scope": "One French Thomas synthetic utterance; different words in remaining Thomas fixtures.",
+  "controls_scope": "Different synthetic engines. Comparator controls include their own complete references; tail identity results are distinct observations.",
+  "records": [
+    {
+      "fixture": "owner_fr_reference",
+      "voice_engine": "Thomas",
+      "text_language": "fr",
+      "synthetic_words": "Bonjour, je souhaite reprendre notre dossier sur le Luxembourg et vérifier ensemble le budget prévu pour la prochaine réunion.",
+      "raw_ms": 7160.9375,
+      "useful_voiced_ms": 6840,
+      "embedding_pcm_ms": 7000.0,
+      "embedding_available": true,
+      "embedding_component_ms": 361.022,
+      "tails": [
+        {
+          "raw_tail_ms": 700,
+          "useful_voiced_ms": 660,
+          "embedding_pcm_ms": 700.0,
+          "embedding_available": false,
+          "embedding_component_ms": 0.001,
+          "comparison": {
+            "candidate": null,
+            "state": "uncertain",
+            "margin": null,
+            "candidates": [],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        },
+        {
+          "raw_tail_ms": 1000,
+          "useful_voiced_ms": 960,
+          "embedding_pcm_ms": 1000.0,
+          "embedding_available": true,
+          "embedding_component_ms": 16.753,
+          "comparison": {
+            "candidate": "owner",
+            "state": "match",
+            "margin": 0.5996,
+            "candidates": [
+              {
+                "speaker_id": "owner",
+                "score": 0.8679470097248908,
+                "persistent": true,
+                "identity_conflict": false
+              },
+              {
+                "speaker_id": "other_amelie_en",
+                "score": 0.2683481879640945,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "other_samantha_en",
+                "score": 0.1819690084155166,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              }
+            ],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        },
+        {
+          "raw_tail_ms": 1400,
+          "useful_voiced_ms": 1320,
+          "embedding_pcm_ms": 1400.0,
+          "embedding_available": true,
+          "embedding_component_ms": 22.288,
+          "comparison": {
+            "candidate": "owner",
+            "state": "match",
+            "margin": 0.6425,
+            "candidates": [
+              {
+                "speaker_id": "owner",
+                "score": 0.8982343938591746,
+                "persistent": true,
+                "identity_conflict": false
+              },
+              {
+                "speaker_id": "other_amelie_en",
+                "score": 0.25577856274989963,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "other_samantha_en",
+                "score": 0.16956965551444086,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              }
+            ],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        }
+      ],
+      "comparison": {
+        "candidate": "owner",
+        "state": "match",
+        "margin": 0.702,
+        "candidates": [
+          {
+            "speaker_id": "owner",
+            "score": 1.0000000000000002,
+            "persistent": true,
+            "identity_conflict": false
+          },
+          {
+            "speaker_id": "other_amelie_en",
+            "score": 0.2980362263911225,
+            "persistent": false,
+            "identity_conflict": false,
+            "owner_reference": false
+          },
+          {
+            "speaker_id": "other_samantha_en",
+            "score": 0.2344867903773649,
+            "persistent": false,
+            "identity_conflict": false,
+            "owner_reference": false
+          }
+        ],
+        "owner_match_threshold": 0.7,
+        "guest_match_threshold": 0.66,
+        "margin_threshold": 0.06,
+        "calibrated_probability": false
+      }
+    },
+    {
+      "fixture": "owner_fr_distinct",
+      "voice_engine": "Thomas",
+      "text_language": "fr",
+      "synthetic_words": "Après une courte pause, je reviens à notre conversation pour préciser le montant et la condition associés au projet.",
+      "raw_ms": 6580.4375,
+      "useful_voiced_ms": 6120,
+      "embedding_pcm_ms": 6440.0,
+      "embedding_available": true,
+      "embedding_component_ms": 102.787,
+      "tails": [
+        {
+          "raw_tail_ms": 700,
+          "useful_voiced_ms": 640,
+          "embedding_pcm_ms": 700.0,
+          "embedding_available": false,
+          "embedding_component_ms": 0.001,
+          "comparison": {
+            "candidate": null,
+            "state": "uncertain",
+            "margin": null,
+            "candidates": [],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        },
+        {
+          "raw_tail_ms": 1000,
+          "useful_voiced_ms": 940,
+          "embedding_pcm_ms": 1000.0,
+          "embedding_available": true,
+          "embedding_component_ms": 16.407,
+          "comparison": {
+            "candidate": "owner",
+            "state": "match",
+            "margin": 0.5026,
+            "candidates": [
+              {
+                "speaker_id": "owner",
+                "score": 0.8155541114082148,
+                "persistent": true,
+                "identity_conflict": false
+              },
+              {
+                "speaker_id": "other_amelie_en",
+                "score": 0.31298157878067134,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "other_samantha_en",
+                "score": 0.21801852201748317,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              }
+            ],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        },
+        {
+          "raw_tail_ms": 1400,
+          "useful_voiced_ms": 1340,
+          "embedding_pcm_ms": 1400.0,
+          "embedding_available": true,
+          "embedding_component_ms": 21.841,
+          "comparison": {
+            "candidate": "owner",
+            "state": "match",
+            "margin": 0.5445,
+            "candidates": [
+              {
+                "speaker_id": "owner",
+                "score": 0.888003280379256,
+                "persistent": true,
+                "identity_conflict": false
+              },
+              {
+                "speaker_id": "other_amelie_en",
+                "score": 0.34350757476141885,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "other_samantha_en",
+                "score": 0.2379251489816222,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              }
+            ],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        }
+      ],
+      "comparison": {
+        "candidate": "owner",
+        "state": "match",
+        "margin": 0.684,
+        "candidates": [
+          {
+            "speaker_id": "owner",
+            "score": 0.9366348633847641,
+            "persistent": true,
+            "identity_conflict": false
+          },
+          {
+            "speaker_id": "other_amelie_en",
+            "score": 0.2526278774768022,
+            "persistent": false,
+            "identity_conflict": false,
+            "owner_reference": false
+          },
+          {
+            "speaker_id": "other_samantha_en",
+            "score": 0.18582311118653155,
+            "persistent": false,
+            "identity_conflict": false,
+            "owner_reference": false
+          }
+        ],
+        "owner_match_threshold": 0.7,
+        "guest_match_threshold": 0.66,
+        "margin_threshold": 0.06,
+        "calibrated_probability": false
+      }
+    },
+    {
+      "fixture": "owner_en_one",
+      "voice_engine": "Thomas",
+      "text_language": "en",
+      "synthetic_words": "Hello, I am returning to our conversation about Luxembourg. Could we check the budget and the condition we agreed on?",
+      "raw_ms": 7161.0,
+      "useful_voiced_ms": 6440,
+      "embedding_pcm_ms": 6740.0,
+      "embedding_available": true,
+      "embedding_component_ms": 113.223,
+      "tails": [
+        {
+          "raw_tail_ms": 700,
+          "useful_voiced_ms": 660,
+          "embedding_pcm_ms": 700.0,
+          "embedding_available": false,
+          "embedding_component_ms": 0.001,
+          "comparison": {
+            "candidate": null,
+            "state": "uncertain",
+            "margin": null,
+            "candidates": [],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        },
+        {
+          "raw_tail_ms": 1000,
+          "useful_voiced_ms": 960,
+          "embedding_pcm_ms": 1000.0,
+          "embedding_available": true,
+          "embedding_component_ms": 16.79,
+          "comparison": {
+            "candidate": "owner",
+            "state": "match",
+            "margin": 0.511,
+            "candidates": [
+              {
+                "speaker_id": "owner",
+                "score": 0.7675173176674884,
+                "persistent": true,
+                "identity_conflict": false
+              },
+              {
+                "speaker_id": "other_amelie_en",
+                "score": 0.25648093842054875,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "other_samantha_en",
+                "score": 0.22731283627592289,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              }
+            ],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        },
+        {
+          "raw_tail_ms": 1400,
+          "useful_voiced_ms": 1360,
+          "embedding_pcm_ms": 1400.0,
+          "embedding_available": true,
+          "embedding_component_ms": 23.325,
+          "comparison": {
+            "candidate": "owner",
+            "state": "match",
+            "margin": 0.5584,
+            "candidates": [
+              {
+                "speaker_id": "owner",
+                "score": 0.8187751170670365,
+                "persistent": true,
+                "identity_conflict": false
+              },
+              {
+                "speaker_id": "other_amelie_en",
+                "score": 0.2603527413893389,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "other_samantha_en",
+                "score": 0.22670554149436847,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              }
+            ],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        }
+      ],
+      "comparison": {
+        "candidate": "owner",
+        "state": "match",
+        "margin": 0.6929,
+        "candidates": [
+          {
+            "speaker_id": "owner",
+            "score": 0.9505518993237271,
+            "persistent": true,
+            "identity_conflict": false
+          },
+          {
+            "speaker_id": "other_amelie_en",
+            "score": 0.25760689769080775,
+            "persistent": false,
+            "identity_conflict": false,
+            "owner_reference": false
+          },
+          {
+            "speaker_id": "other_samantha_en",
+            "score": 0.20383361541144104,
+            "persistent": false,
+            "identity_conflict": false,
+            "owner_reference": false
+          }
+        ],
+        "owner_match_threshold": 0.7,
+        "guest_match_threshold": 0.66,
+        "margin_threshold": 0.06,
+        "calibrated_probability": false
+      }
+    },
+    {
+      "fixture": "owner_en_two",
+      "voice_engine": "Thomas",
+      "text_language": "en",
+      "synthetic_words": "I would like to continue the same project and prepare the next meeting. Please tell me which amount we discussed yesterday.",
+      "raw_ms": 7381.6875,
+      "useful_voiced_ms": 6580,
+      "embedding_pcm_ms": 7060.0,
+      "embedding_available": true,
+      "embedding_component_ms": 125.826,
+      "tails": [
+        {
+          "raw_tail_ms": 700,
+          "useful_voiced_ms": 620,
+          "embedding_pcm_ms": 700.0,
+          "embedding_available": false,
+          "embedding_component_ms": 0.001,
+          "comparison": {
+            "candidate": null,
+            "state": "uncertain",
+            "margin": null,
+            "candidates": [],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        },
+        {
+          "raw_tail_ms": 1000,
+          "useful_voiced_ms": 920,
+          "embedding_pcm_ms": 1000.0,
+          "embedding_available": true,
+          "embedding_component_ms": 18.707,
+          "comparison": {
+            "candidate": "owner",
+            "state": "match",
+            "margin": 0.5095,
+            "candidates": [
+              {
+                "speaker_id": "owner",
+                "score": 0.7321879681492979,
+                "persistent": true,
+                "identity_conflict": false
+              },
+              {
+                "speaker_id": "other_samantha_en",
+                "score": 0.2226435376741071,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "other_amelie_en",
+                "score": 0.20781063480412454,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              }
+            ],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        },
+        {
+          "raw_tail_ms": 1400,
+          "useful_voiced_ms": 1280,
+          "embedding_pcm_ms": 1400.0,
+          "embedding_available": true,
+          "embedding_component_ms": 24.956,
+          "comparison": {
+            "candidate": "owner",
+            "state": "match",
+            "margin": 0.534,
+            "candidates": [
+              {
+                "speaker_id": "owner",
+                "score": 0.7681800176233144,
+                "persistent": true,
+                "identity_conflict": false
+              },
+              {
+                "speaker_id": "other_samantha_en",
+                "score": 0.23422436379365036,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "other_amelie_en",
+                "score": 0.21134632484407914,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              }
+            ],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        }
+      ],
+      "comparison": {
+        "candidate": "owner",
+        "state": "match",
+        "margin": 0.6598,
+        "candidates": [
+          {
+            "speaker_id": "owner",
+            "score": 0.9190711279091797,
+            "persistent": true,
+            "identity_conflict": false
+          },
+          {
+            "speaker_id": "other_amelie_en",
+            "score": 0.2592978794597565,
+            "persistent": false,
+            "identity_conflict": false,
+            "owner_reference": false
+          },
+          {
+            "speaker_id": "other_samantha_en",
+            "score": 0.18815491680421986,
+            "persistent": false,
+            "identity_conflict": false,
+            "owner_reference": false
+          }
+        ],
+        "owner_match_threshold": 0.7,
+        "guest_match_threshold": 0.66,
+        "margin_threshold": 0.06,
+        "calibrated_probability": false
+      }
+    },
+    {
+      "fixture": "other_amelie_en",
+      "voice_engine": "Amélie",
+      "text_language": "en",
+      "synthetic_words": "Hello, I am returning to our conversation about Luxembourg. Could we check the budget and the condition we agreed on?",
+      "raw_ms": 6440.0,
+      "useful_voiced_ms": 5780,
+      "embedding_pcm_ms": 6020.0,
+      "embedding_available": true,
+      "embedding_component_ms": 96.602,
+      "tails": [
+        {
+          "raw_tail_ms": 700,
+          "useful_voiced_ms": 680,
+          "embedding_pcm_ms": 700.0,
+          "embedding_available": false,
+          "embedding_component_ms": 0.001,
+          "comparison": {
+            "candidate": null,
+            "state": "uncertain",
+            "margin": null,
+            "candidates": [],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        },
+        {
+          "raw_tail_ms": 1000,
+          "useful_voiced_ms": 980,
+          "embedding_pcm_ms": 1000.0,
+          "embedding_available": true,
+          "embedding_component_ms": 16.89,
+          "comparison": {
+            "candidate": "other_amelie_en",
+            "state": "match",
+            "margin": 0.4125,
+            "candidates": [
+              {
+                "speaker_id": "other_amelie_en",
+                "score": 0.7943177218219519,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "other_samantha_en",
+                "score": 0.38185868269819406,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "owner",
+                "score": 0.15525866720226655,
+                "persistent": true,
+                "identity_conflict": false
+              }
+            ],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        },
+        {
+          "raw_tail_ms": 1400,
+          "useful_voiced_ms": 1380,
+          "embedding_pcm_ms": 1400.0,
+          "embedding_available": true,
+          "embedding_component_ms": 21.87,
+          "comparison": {
+            "candidate": "other_amelie_en",
+            "state": "match",
+            "margin": 0.488,
+            "candidates": [
+              {
+                "speaker_id": "other_amelie_en",
+                "score": 0.8658857654121155,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "other_samantha_en",
+                "score": 0.37788837238899525,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "owner",
+                "score": 0.17851641656799813,
+                "persistent": true,
+                "identity_conflict": false
+              }
+            ],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        }
+      ],
+      "comparison": {
+        "candidate": "other_amelie_en",
+        "state": "match",
+        "margin": 0.6168,
+        "candidates": [
+          {
+            "speaker_id": "other_amelie_en",
+            "score": 1.0,
+            "persistent": false,
+            "identity_conflict": false,
+            "owner_reference": false
+          },
+          {
+            "speaker_id": "other_samantha_en",
+            "score": 0.38321514560118114,
+            "persistent": false,
+            "identity_conflict": false,
+            "owner_reference": false
+          },
+          {
+            "speaker_id": "owner",
+            "score": 0.2980362263911225,
+            "persistent": true,
+            "identity_conflict": false
+          }
+        ],
+        "owner_match_threshold": 0.7,
+        "guest_match_threshold": 0.66,
+        "margin_threshold": 0.06,
+        "calibrated_probability": false
+      }
+    },
+    {
+      "fixture": "other_samantha_en",
+      "voice_engine": "Samantha",
+      "text_language": "en",
+      "synthetic_words": "Hello, I am returning to our conversation about Luxembourg. Could we check the budget and the condition we agreed on?",
+      "raw_ms": 6532.5625,
+      "useful_voiced_ms": 5880,
+      "embedding_pcm_ms": 6180.0,
+      "embedding_available": true,
+      "embedding_component_ms": 109.472,
+      "tails": [
+        {
+          "raw_tail_ms": 700,
+          "useful_voiced_ms": 660,
+          "embedding_pcm_ms": 700.0,
+          "embedding_available": false,
+          "embedding_component_ms": 0.001,
+          "comparison": {
+            "candidate": null,
+            "state": "uncertain",
+            "margin": null,
+            "candidates": [],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        },
+        {
+          "raw_tail_ms": 1000,
+          "useful_voiced_ms": 960,
+          "embedding_pcm_ms": 1000.0,
+          "embedding_available": true,
+          "embedding_component_ms": 17.69,
+          "comparison": {
+            "candidate": "other_samantha_en",
+            "state": "match",
+            "margin": 0.5237,
+            "candidates": [
+              {
+                "speaker_id": "other_samantha_en",
+                "score": 0.7248603836749006,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "other_amelie_en",
+                "score": 0.2011139678896089,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "owner",
+                "score": 0.07530135996511551,
+                "persistent": true,
+                "identity_conflict": false
+              }
+            ],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        },
+        {
+          "raw_tail_ms": 1400,
+          "useful_voiced_ms": 1340,
+          "embedding_pcm_ms": 1400.0,
+          "embedding_available": true,
+          "embedding_component_ms": 23.672,
+          "comparison": {
+            "candidate": "other_samantha_en",
+            "state": "match",
+            "margin": 0.5664,
+            "candidates": [
+              {
+                "speaker_id": "other_samantha_en",
+                "score": 0.8233637130911278,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "other_amelie_en",
+                "score": 0.25695110804747806,
+                "persistent": false,
+                "identity_conflict": false,
+                "owner_reference": false
+              },
+              {
+                "speaker_id": "owner",
+                "score": 0.12839830423323667,
+                "persistent": true,
+                "identity_conflict": false
+              }
+            ],
+            "owner_match_threshold": 0.7,
+            "guest_match_threshold": 0.66,
+            "margin_threshold": 0.06,
+            "calibrated_probability": false
+          }
+        }
+      ],
+      "comparison": {
+        "candidate": "other_samantha_en",
+        "state": "match",
+        "margin": 0.6168,
+        "candidates": [
+          {
+            "speaker_id": "other_samantha_en",
+            "score": 1.0000000000000002,
+            "persistent": false,
+            "identity_conflict": false,
+            "owner_reference": false
+          },
+          {
+            "speaker_id": "other_amelie_en",
+            "score": 0.38321514560118114,
+            "persistent": false,
+            "identity_conflict": false,
+            "owner_reference": false
+          },
+          {
+            "speaker_id": "owner",
+            "score": 0.2344867903773649,
+            "persistent": true,
+            "identity_conflict": false
+          }
+        ],
+        "owner_match_threshold": 0.7,
+        "guest_match_threshold": 0.66,
+        "margin_threshold": 0.06,
+        "calibrated_probability": false
+      }
+    }
+  ],
+  "insufficient_controls": [
+    {
+      "fixture": "600ms_owner",
+      "raw_ms": 600.0,
+      "useful_voiced_ms": 560,
+      "embedding_available": false,
+      "comparison": {
+        "candidate": null,
+        "state": "uncertain",
+        "margin": null,
+        "candidates": [],
+        "owner_match_threshold": 0.7,
+        "guest_match_threshold": 0.66,
+        "margin_threshold": 0.06,
+        "calibrated_probability": false
+      }
+    },
+    {
+      "fixture": "silence_1400ms",
+      "raw_ms": 1400.0,
+      "useful_voiced_ms": 0,
+      "embedding_available": false,
+      "comparison": {
+        "candidate": null,
+        "state": "uncertain",
+        "margin": null,
+        "candidates": [],
+        "owner_match_threshold": 0.7,
+        "guest_match_threshold": 0.66,
+        "margin_threshold": 0.06,
+        "calibrated_probability": false
+      }
+    }
+  ],
+  "english_asr_same_pcm": {
+    "fixture": "owner_en_one",
+    "voice_engine": "Thomas",
+    "locale": "en-US",
+    "text": "Hello, you need to conversation I will look so cool. We shake the beauty in the.",
+    "component_ms": 1424.494,
+    "expected_words": [
+      "conversation",
+      "budget",
+      "condition"
+    ],
+    "expected_words_present": false,
+    "helper_sha256": "6de40e563ecda041824965a6cbf315a006922098ccc271527989161656b908e5"
+  },
+  "limitations": [
+    "Thomas is a French speech engine reading English, not a naturally bilingual human.",
+    "Local cosine and controller thresholds do not test the actual native Basira voice backend.",
+    "One controlled synthetic engine and two negatives cannot estimate population accuracy or end-to-end call latency."
+  ]
+}

@@ -1,0 +1,121 @@
+{
+  "version": 16,
+  "synthetic_voices": [
+    "Apple Thomas",
+    "Apple Amelie"
+  ],
+  "sample_rate_hz": 16000,
+  "speaker_limit": 2,
+  "processing": "after_utterance",
+  "max_seconds": 12,
+  "real_components": [
+    "Pyannote ONNX",
+    "ConvTasNet ONNX",
+    "WeSpeaker",
+    "Apple French ASR"
+  ],
+  "cloud_and_chat_in_api_probe": "mocked",
+  "actual_human_profile_touched": false,
+  "cases": [
+    {
+      "case": "silence",
+      "wall_ms": 100,
+      "status": "clean",
+      "overlap_ms": 0,
+      "speech_ms": 0,
+      "compute_ms": 0.11,
+      "tracks_count": 0,
+      "synthetic_only": true
+    },
+    {
+      "case": "one_voice",
+      "wall_ms": 9,
+      "status": "clean",
+      "overlap_ms": 0,
+      "speech_ms": 5837,
+      "compute_ms": 8.78,
+      "tracks_count": 0,
+      "synthetic_only": true
+    },
+    {
+      "case": "two_equal",
+      "wall_ms": 256,
+      "status": "overlap",
+      "overlap_ms": 4620,
+      "speech_ms": 5837,
+      "compute_ms": 255.15,
+      "tracks_count": 2,
+      "synthetic_only": true,
+      "improvement_db": 17.39,
+      "speaker_cosines": [
+        [
+          0.2935,
+          0.7359
+        ],
+        [
+          0.956,
+          0.2785
+        ]
+      ]
+    },
+    {
+      "case": "quieter_second",
+      "wall_ms": 229,
+      "status": "overlap",
+      "overlap_ms": 4660,
+      "speech_ms": 5837,
+      "compute_ms": 228.52,
+      "tracks_count": 2,
+      "synthetic_only": true,
+      "improvement_db": 17.13
+    },
+    {
+      "case": "background_noise",
+      "wall_ms": 215,
+      "status": "overlap",
+      "overlap_ms": 4620,
+      "speech_ms": 5837,
+      "compute_ms": 214.05,
+      "tracks_count": 2,
+      "synthetic_only": true,
+      "improvement_db": 15.84
+    },
+    {
+      "case": "room_echo",
+      "wall_ms": 209,
+      "status": "overlap",
+      "overlap_ms": 4620,
+      "speech_ms": 5837,
+      "compute_ms": 208.77,
+      "tracks_count": 2,
+      "synthetic_only": true,
+      "improvement_db": 15.31
+    }
+  ],
+  "api_probe": {
+    "private_activity_unchanged": true,
+    "overlap": {
+      "status": "overlap",
+      "beta": true,
+      "track_count": 2,
+      "max_speakers": 2,
+      "processing": "after_utterance",
+      "duration_ms": 5837,
+      "overlap_ms": 4620.0,
+      "speech_ms": 5837.0,
+      "compute_ms": 272.8
+    },
+    "transcripts": [
+      {
+        "name": "ChatGPT",
+        "text": "Je prends la parole en même temps pour présenter une autre proposition et discuter du calendrier.",
+        "verified": false
+      },
+      {
+        "name": "Camille",
+        "text": "Bonjour, je voudrais vérifier la date de renouvellement de notre contrat et préparer la prochaine réunion",
+        "verified": false
+      }
+    ]
+  }
+}

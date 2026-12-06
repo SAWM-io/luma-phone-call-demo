@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "purpose": "Installed French/English Apple ASR and English Cartesia voice qualification",
+  "synthetic_audio_only": true,
+  "models_downloaded": false,
+  "installed_local_engines": {
+    "SpeechTranscriber": [
+      "fr_BE",
+      "fr_CA",
+      "fr_CH",
+      "fr_FR"
+    ],
+    "DictationTranscriber": [
+      "en_US",
+      "fr_FR"
+    ]
+  },
+  "native_helpers": {
+    "file_sha256": "6de40e563ecda041824965a6cbf315a006922098ccc271527989161656b908e5",
+    "stream_sha256": "119a547a337031c3bed45091c6277ec4c1055cea7694548de6a67bdca2908c0d",
+    "file_cli": "transcrire --locale en-US AUDIO_FILE or --locale fr-FR AUDIO_FILE; legacy default fr-FR",
+    "stream_cli": "transcrire_flux --locale en-US or --locale fr-FR; legacy default fr-FR",
+    "unsupported_locale_rejected": true,
+    "converted_output_clock_prevents_overlapping_timestamps": true
+  },
+  "native_synthetic_checks": [
+    {
+      "locale": "en-US",
+      "engine": "DictationTranscriber",
+      "file_wall_ms": 454.2,
+      "stream_wall_ms": 499.8,
+      "partial_emitted_before_end_of_input": true,
+      "recognized": "Hello, I would like to check the renewal date of our contract and prepare the next meeting"
+    },
+    {
+      "locale": "fr-FR",
+      "engine": "SpeechTranscriber",
+      "file_wall_ms": 304.8,
+      "stream_wall_ms": 336.9,
+      "partial_emitted_before_end_of_input": true,
+      "recognized": "Bonjour, je voudrais vérifier la date de renouvellement de notre contrat et préparer la prochaine réunion"
+    }
+  ],
+  "tests": {
+    "cartesia_and_language_unit_suite": {
+      "run": 18,
+      "skipped_native": 1,
+      "status": "passed"
+    },
+    "explicit_native_qualification": {
+      "run": 1,
+      "status": "passed"
+    },
+    "mock_checks": [
+      "English/French payload language follows per-call context",
+      "Hesitation cache is isolated by language",
+      "Ordinary conversation audio is not cached",
+      "Concurrent calls keep separate languages",
+      "Streaming helper freezes its call locale"
+    ]
+  },
+  "actual_cartesia_english": {
+    "synthetic_text_only": true,
+    "real_cartesia_stream": true,
+    "language_sent": "en",
+    "voice_id": "c9f95851-235c-458c-acfb-67cdb2558538",
+    "model_id": "sonic-3.6",
+    "request_count": 1,
+    "sample_rate": 24000,
+    "encoding": "pcm_s16le",
+    "pcm_bytes": 238080,
+    "audio_duration_ms": 4960.0,
+    "first_pcm_ms": 261.97,
+    "complete_pcm_ms": 605.13,
+    "verification": {
+      "engine": "installed Apple DictationTranscriber en_US",
+      "wall_ms": 420.2,
+      "keywords": {
+        "tuesday": true,
+        "ten": true,
+        "morning": true
+      },
+      "transcript": "Of course we can continue in English. You proposed Tuesday at 10 in the morning."
+    },
+    "privacy": {
+      "owner_history_used": false,
+      "microphone_used": false,
+      "voice_audio_uploaded_for_verification": false
+    },
+    "limitations": [
+      "One synthetic phrase; this measures TTS and local verification, not full-call end-to-end latency."
+    ]
+  },
+  "limits": [
+    "Synthetic samples do not establish accuracy on all accents, noise or simultaneous languages.",
+    "ASR and TTS stage timings do not measure full-call end-to-end response latency.",
+    "The local Kokoro fallback remains French-only; English TTS was qualified with Cartesia."
+  ]
+}
