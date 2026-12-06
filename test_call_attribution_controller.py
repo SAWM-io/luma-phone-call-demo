@@ -124,42 +124,62 @@ class CallAttribution(unittest.TestCase):
         self.assertEqual(weak['candidate_speaker_id'],'owner')
         self.assertNotIn('PRIVATE_OWNER_FIXTURE',str(call));self.assertEqual(self.counters(),before)
 
-    def test_detected_different_ambiguous_declared_handoff_and_overlap_refuse_owner_hypothesis(self):
-        cases=('different','ambiguous','declared_other','handoff','overlap','uncertain')
-        original_embed=self.voices.embed
-        async def varied(pcm):
-            if abs(struct.unpack('<h',pcm[:2])[0])==3000:
-                return (math.sqrt(.5),math.sqrt(.5))+(0.,)*254
-            return await original_embed(pcm)
-        with patch.object(self.voices,'embed',side_effect=varied):
-            for index,case in enumerate(cases):
-                with self.subTest(case=case):
-                    if index:self.post('hangup',call_id=self.cid,callback=False);self.new_call()
-                    self.ready_owner();before=self.counters()
-                    marker,ms=1000,500;self.model.words[1000]='Parfait.'
-                    if case=='different':marker,ms=2000,1000
-                    elif case=='ambiguous':
-                        marker,ms=3000,1000;self.model.words[3000]='Parfait, poursuivons.'
-                        def add_competitor():
-                            vector=(0.,1.)+(0.,)*254
-                            self.state().worlds.guests['speaker_competitor']=Monde('speaker_competitor',name='Alice',anchor=vector,anchors=[vector])
-                        self.client.portal.call(add_competitor)
-                    elif case=='declared_other':self.model.words[1000]='Je m’appelle Alice.'
-                    elif case=='handoff':self.model.words[1000]='Je te passe Julie.'
-                    elif case in ('overlap','uncertain'):self.provider.mode=case;marker=4000
-                    result=self.listen('barrier_'+str(index),marker,ms)
-                    self.assertFalse(any(row.get('candidate_speaker_id')=='owner' for row in self.state().fil.context()))
-                    self.assertFalse(any(row.get('candidate_speaker_id')=='owner' for _,row in self.shared.amendments))
-                    self.assertEqual(self.state().owner_capture_proof,{})
-                    self.assertFalse(self.state().verified_turn);self.assertEqual(self.counters(),before)
+    def test_complete_different_declared_handoff_and_overlap_refuse_owner_hypothesis(self):
+        cases=('different','declared_other','handoff','overlap','uncertain')
+        for index,case in enumerate(cases):
+            with self.subTest(case=case):
+                if index:self.post('hangup',call_id=self.cid,callback=False);self.new_call()
+                self.ready_owner();before=self.counters()
+                marker,ms=1000,500;self.model.words[1000]='Parfait.'
+                # A complete useful foreign take confirms a change. A short
+                # inconclusive fragment no longer erases conversational focus.
+                if case=='different':marker,ms=2000,2200
+                elif case=='declared_other':self.model.words[1000]='Je m’appelle Alice.'
+                elif case=='handoff':self.model.words[1000]='Je te passe Julie.'
+                elif case in ('overlap','uncertain'):self.provider.mode=case;marker=4000
+                self.listen('barrier_'+str(index),marker,ms)
+                self.assertFalse(any(row.get('candidate_speaker_id')=='owner' for row in self.state().fil.context()))
+                self.assertFalse(any(row.get('candidate_speaker_id')=='owner' for _,row in self.shared.amendments))
+                self.assertEqual(self.state().owner_capture_proof,{})
+                self.assertFalse(self.state().verified_turn);self.assertEqual(self.counters(),before)
 
-    def test_expired_focus_and_new_call_cannot_restore_an_old_owner_hypothesis(self):
+    def test_short_ambiguous_voice_keeps_only_a_provisional_owner_candidate(self):
+        self.ready_owner();before=self.counters();bindings=len(self.shared.bindings)
+        self.model.words[3000]='Parfait, poursuivons.'
+        def add_competitor():
+            vector=(0.,1.)+(0.,)*254
+            self.state().worlds.guests['speaker_competitor']=Monde('speaker_competitor',name='Alice',anchor=vector,anchors=[vector])
+        self.client.portal.call(add_competitor)
+        async def ambiguous(_pcm):return (math.sqrt(.5),math.sqrt(.5))+(0.,)*254
+        with patch.object(self.voices,'embed',side_effect=ambiguous):
+            result=self.listen('ambiguous',3000,1000)
+        self.assert_pending_owner('ambiguous')
+        self.assertFalse(self.state().verified_turn)
+        self.assertEqual(self.state().owner_capture_proof,{})
+        self.assertEqual(self.counters(),before)
+        self.assertEqual(len(self.shared.bindings),bindings)
+        self.assertEqual(self.journal.run('SELECT heard FROM turns WHERE call_id=? AND turn_id=?',(self.cid,'ambiguous')),[])
+        self.assertFalse(result['separated_transcripts'][0]['verified'])
+        self.assertEqual(result['separated_transcripts'][0]['speaker_id'],'unknown')
+        self.assertIsNone(self.state().voice_tracking['candidate'])
+        self.assertEqual(result['conversation_speaker']['speaker_id'],'owner')
+        self.assertFalse(result['conversation_speaker']['private_authorized'])
+        self.assertEqual(self.model.calls,[])
+
+    def test_retained_same_call_focus_survives_short_focus_timeout_but_new_call_resets(self):
         self.ready_owner();self.client.portal.call(lambda:self.state().shared_focus.update(at=time.monotonic()-121))
-        self.model.words[1000]='Parfait.';self.listen('expired',ms=500)
-        self.assertNotIn('candidate_speaker_id',self.row('expired'))
+        before=self.counters();self.model.words[1000]='Parfait.';result=self.listen('old_short_focus',ms=500)
+        self.assert_pending_owner('old_short_focus')
+        self.assertEqual(result['conversation_speaker']['speaker_id'],'owner')
+        self.assertFalse(result['conversation_speaker']['private_authorized'])
+        self.assertFalse(self.state().verified_turn)
+        self.assertEqual(self.state().owner_capture_proof,{})
+        self.assertEqual(self.counters(),before)
         self.post('hangup',call_id=self.cid,callback=False);self.new_call();self.listen('fresh',ms=500)
         self.assertNotIn('candidate_speaker_id',self.row('fresh'))
         self.assertEqual(self.state().shared_focus,{})
+        self.assertIsNone(self.state().focus.snapshot()['speaker_id'])
+        self.assertFalse(any(row['turn_id']=='old_short_focus' for row in self.state().fil.context()))
 
 
 class LateCaptureAttribution(unittest.TestCase):

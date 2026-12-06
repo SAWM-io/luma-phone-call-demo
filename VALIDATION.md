@@ -1,5 +1,19 @@
 # Validation · 6 December 2026
 
+## Version 24 · retained focus and guarded background validation
+
+The full Python run passed **601 tests in 33.410 seconds, with one optional native-language test skipped**. That installed FR/EN file/stream ASR check passed separately in 2.746 seconds. Full and progressive Chrome regressions passed with zero JavaScript errors. The progressive fixture verifies retained caller names, unverified rows, real speaker replacement, reset and rejection of stale same-call revisions.
+
+Two final real Flash requests with [synthetic retained-caller context](essais/suivi-interlocuteur-v24.json) kept the name Camille and recovered the quoted Luxembourg budget/reserve in English/French. No audio, private memory, native Basira call or human identity was used in this qualification. These are generated-text checks, not end-to-end voice timing.
+
+Regression coverage separates call-long conversational identity from exact current-turn proof. Clean short/missing/weak English observations and pauses retain the established owner or named guest with pending confirmation. Raw uncertainty/unavailability pauses association without inventing a different person; overlap, handoff, contradictory identity and sufficiently strong full-sample change clear active focus. UI revisions reject older late focus updates. Provisional shared associations do not verify a quote, learn a phantom guest, write a private journal or expose personal memory.
+
+Display-change tests preserve the 0.80 challenger/0.10 margin hysteresis with a complete-take minimum of 700 useful milliseconds, the full-take two-second minimum for an anti-focus score at or below 0.20, and the independent unchanged 0.70/0.06 owner verification thresholds. Short previews at or below 0.38 are suspicions rather than irreversible take-level changes. A fuller score at or below 0.20 over at least two useful seconds, or a reliable known challenger with at least 1.4 seconds, remains a WebSocket barrier.
+
+The RAM candidate-window tests cover 700 ms useful-speech minima, 0.66 similarity to both first/recent vectors, rejection of weak similarity chains, unique digests, three-second emission, a fixed twenty-second lifetime, six-clip/twelve-second bounds, reset and cancellation. Controller checks use fake native services to validate that an aggregate receipt can improve future comparisons only. Generation/profile/focus guards discard late barrier-crossing work; current identity, private context and historical quote/journal attribution remain unchanged until a fresh ordinary capture is verified.
+
+A user-supplied live trace motivated the change but is diagnostic, not independently labelled human-speaker ground truth. No new Cloud experiment, human recognition benchmark or physical end-to-end latency measurement is claimed. The v23 real-local synthetic cross-language receipt and its English ASR semantic failure below remain historical; they are not rerun or relabelled as v24 human validation.
+
 ## Version 23 · cross-language diagnostics and stable guest naming
 
 The full Python suite passed **554 tests in 29.823 seconds, with one optional native-language test skipped**. Full and progressive Chrome regressions passed with zero JavaScript errors, using simulated services and synthetic microphone input. The optional installed FR/EN file/stream ASR check passed separately in 2.600 seconds on its standard synthetic fixtures; that result is separate from the accented-Thomas semantic failure below.

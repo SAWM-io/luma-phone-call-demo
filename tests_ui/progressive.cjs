@@ -1,5 +1,5 @@
 /* Actual browser capture with synthetic PCM and controlled local API fixtures.
- * Sixteen seconds of logical audio are fed faster than wall time; no physical
+ * Twenty-four seconds of logical audio are fed faster than wall time; no physical
  * microphone, TTS, Cloud Basira, model request, or external network is used.
  */
 'use strict';
@@ -16,7 +16,7 @@ async function main(){
   const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     headless:true,args:['--mute-audio','--disable-background-networking','--disable-component-update','--no-first-run']});
   const gates=[],arrivals=[],responds=[],aborted=[],errors=[];
-  let ownerResponse=false,monitorState={mode:'single',participant_count:1},speakerUpdates=[];
+  let ownerResponse=false,namedGuestResponse=false,focusFixture={revision:0},monitorState={mode:'single',participant_count:1},speakerUpdates=[];
   try{
     const page=await browser.newPage();
     page.on('pageerror',error=>errors.push(error.message));
@@ -39,7 +39,7 @@ async function main(){
       const pathname=url.pathname;
       if(pathname==='/api/status')return route.fulfill({json:{can_start:true,enrolled:true,needs_consent:false,
         overlap:{enabled:true,available:true,beta:true},modele:{ok:true},memoire:{ok:true}}});
-      if(pathname==='/api/supervision')return route.fulfill({json:{call:{id:'fixture-call',identity:'pending',speakers:[]},voice_progress:[],conversation_monitor:monitorState,
+      if(pathname==='/api/supervision')return route.fulfill({json:{call:{id:'fixture-call',identity:'pending',speakers:[]},voice_progress:[],conversation_monitor:monitorState,conversation_speaker:focusFixture,
         speaker_updates:speakerUpdates,dossier_state:{topics:2},call_dossiers:[
           {label:'Free FA-100',status:'closed',quotes:[{label:'Camille',text:'Ce dossier est terminé.'}]},
           {label:'Luxembourg',status:'ongoing',quotes:[{label:'Alice',text:'Le budget reste à vérifier.'}]}]}});
@@ -52,22 +52,26 @@ async function main(){
         await new Promise(resolve=>{gates[index]=resolve;});
         const rows=index===0?[
           {turn_id:body.turn_id,speaker_id:'speaker_alice',name:'Alice',text:'Premier extrait, le rendez-vous est mardi.',recognition:'live_audio',verified:false}
-        ]:[
+        ]:index===1?[
           {turn_id:body.turn_id+'_1',speaker_id:'speaker_alice',name:'Alice',text:'Deuxième extrait, je propose dix heures.',recognition:'separated_audio',verified:false},
           {turn_id:body.turn_id+'_2',speaker_id:'speaker_tgpt',name:'TGPT',text:'Je préfère onze heures.',recognition:'separated_audio',verified:false}
+        ]:[
+          {turn_id:body.turn_id,speaker_id:'unknown',name:'Voix non attribuée',text:'Parfait, on continue.',recognition:'live_audio',verified:false}
         ];
         return route.fulfill({json:{heard:rows.map(row=>row.text).join('\n'),separated_transcripts:rows,
           voice_progress:[{speaker_id:'speaker_alice',name:'Alice',ready:true,unique_ms:3600,observations:2}],
-          call_context:{user_events:index===0?1:3},identity:'pending',memory_write:'temporary'}});
+          call_context:{user_events:index===0?1:3},identity:'pending',memory_write:'temporary',conversation_speaker:focusFixture}});
       }
       if(pathname==='/api/respond'){
         const body=request.postDataJSON();responds.push(body);
-        assert.equal(arrivals.length,2);assert.equal(body.call_id,'fixture-call');
+        assert.ok(arrivals.length>=2);assert.equal(body.call_id,'fixture-call');
         assert.ok(!arrivals.some(item=>item.turn_id===body.turn_id),'Response ID must differ from audio IDs.');
         if(ownerResponse)return route.fulfill({json:{heard:'',say:'',ton:'pose',identity:'owner',speaker_state:'known',
-          speaker_id:'owner',speaker_name:'Camille',speaker_scope:'person/private',memory_write:'queued',segment_id:null}});
+          speaker_id:'owner',speaker_name:'Camille',speaker_scope:'person/private',memory_write:'queued',segment_id:null,conversation_speaker:focusFixture}});
+        if(namedGuestResponse)return route.fulfill({json:{heard:'',say:'',ton:'pose',identity:'guest',speaker_state:'known',
+          speaker_id:'speaker_alice',speaker_name:'Alice',speaker_scope:'call/shared',memory_write:'temporary',segment_id:null,conversation_speaker:focusFixture}});
         return route.fulfill({json:{heard:'',say:'',ton:'pose',identity:'guest',speaker_state:'uncertain',
-          speaker_scope:'call/shared',memory_write:'temporary',segment_id:null}});
+          speaker_scope:'call/shared',memory_write:'temporary',segment_id:null,conversation_speaker:focusFixture}});
       }
       if(pathname==='/api/dialogue'||pathname==='/api/dialogue/stream')throw Error('No final dialogue/LLM request is allowed while these long chunks are captured.');
       if(pathname==='/api/metrics'||pathname==='/api/hangup'||pathname==='/api/interrupt')return route.fulfill({json:{ok:true}});
@@ -158,30 +162,84 @@ async function main(){
     });
     assert.deepEqual(ownerRows,{accepted:true,separatedRejected:true,guestRejected:true,identity:'guest'});
     assert.match(await page.locator('#transcript [data-turn-id="verified_owner_capture"] b').innerText(),/Camille.*voix reconnue/);
-    ownerResponse=true;
+    ownerResponse=true;focusFixture={revision:1,speaker_id:'owner',label:'Camille',kind:'owner',confirmed_for_call:true,
+      confirmation_pending:false,association_allowed:true,private_authorized:false,reason:'native_voice'};
     await page.evaluate(async()=>{pendingCapturedReply=true;await respondToCaptured(seq);});
     assert.equal(responds.length,2);assert.equal(await page.evaluate(()=>identity),'owner');
     assert.equal(await page.evaluate(()=>currentSpeakerKey),'owner');
-    assert.match(await page.locator('#call-identity').innerText(),/Voix reconnue pour cet appel/);
+    assert.match(await page.locator('#call-identity').innerText(),/Camille/);
     const separatedLabels=await page.locator('#transcript [data-source="separated_audio"] b').allTextContents();
     assert.ok(separatedLabels.every(text=>text.includes('attribution provisoire')));
     assert.equal(await page.locator('#transcript [data-turn-id^="forbidden_verified_"]').count(),0);
-    const before=await page.locator('#voice-progress').innerText();
-    await page.evaluate(()=>{
-      const previous=window.fixtureSockets[0];call='new-call';seq++;arm(seq);openAudioStream(take);
+    // The call-recognized name survives an inconclusive new take. Its actual
+    // row and private-authority state must remain independent of that header.
+    ownerResponse=false;focusFixture={...focusFixture,revision:2,confirmation_pending:true,association_allowed:false,reason:'inconclusive_audio'};
+    await page.evaluate(()=>window.feedSound(8));
+    await until(()=>arrivals.length===3,'The following weak-identity capture was not ingested.');
+    gates[2]();
+    const weakRow=page.locator('#transcript [data-turn-id="'+arrivals[2].turn_id+'"] b');
+    await weakRow.waitFor();
+    assert.match(await page.locator('#call-identity').innerText(),/Camille/);
+    assert.match(await page.locator('#call-identity').innerText(),/confirmation.*parallèle/i);
+    assert.ok(!(await weakRow.innerText()).includes('voix reconnue'));
+    await page.evaluate(async()=>{pendingCapturedReply=true;await respondToCaptured(seq);});
+    assert.equal(responds.length,3);assert.equal(await page.evaluate(()=>identity),'guest');
+    assert.equal(await page.evaluate(()=>currentSpeakerKey),'','The retained header must not preserve the old response audience key.');
+    assert.match(await page.locator('#call-identity').innerText(),/Camille/);
+    assert.match(await page.locator('#call-identity').innerText(),/confirmation.*parallèle/i);
+    assert.ok(!(await weakRow.innerText()).includes('voix reconnue'));
+    focusFixture={revision:3,speaker_id:'speaker_alice',label:'Alice',kind:'guest',confirmed_for_call:true,
+      confirmation_pending:false,association_allowed:true,private_authorized:false,reason:'different_voice'};
+    namedGuestResponse=true;
+    await page.evaluate(async()=>{pendingCapturedReply=true;await respondToCaptured(seq);});
+    assert.equal(responds.length,4);
+    assert.equal(await page.evaluate(()=>identity),'guest');
+    assert.equal(await page.evaluate(()=>currentSpeakerKey),'speaker_alice');
+    assert.match(await page.locator('#call-identity').innerText(),/Alice/);
+    assert.ok(!(await page.locator('#call-identity').innerText()).includes('Camille'));
+    const guestHeader=await page.locator('#call-identity').innerText();
+    // Same-call transport may return an old snapshot after the new guest.
+    // Neither that snapshot nor one arriving after an explicit clear may win.
+    const oldOwner={revision:1,speaker_id:'owner',label:'Camille',kind:'owner',confirmed_for_call:true,
+      confirmation_pending:false,association_allowed:true,private_authorized:false,reason:'old_owner_snapshot'};
+    focusFixture=oldOwner;await page.evaluate(()=>supervision());
+    assert.equal(await page.locator('#call-identity').innerText(),guestHeader);
+    assert.equal(await page.evaluate(()=>conversationSpeaker.speaker_id),'speaker_alice');
+    assert.equal(await page.evaluate(()=>conversationSpeakerRevision),3);
+    focusFixture={revision:4,speaker_id:null,label:null,kind:null,confirmed_for_call:false,
+      confirmation_pending:true,association_allowed:false,private_authorized:false,reason:'handoff'};
+    await page.evaluate(()=>supervision());
+    assert.equal(await page.evaluate(()=>conversationSpeaker),null);
+    assert.equal(await page.evaluate(()=>conversationSpeakerRevision),4,'An empty newer snapshot still advances the revision.');
+    const clearedHeader=await page.locator('#call-identity').innerText();
+    focusFixture=oldOwner;await page.evaluate(()=>supervision());
+    assert.equal(await page.evaluate(()=>conversationSpeaker),null);
+    assert.equal(await page.locator('#call-identity').innerText(),clearedHeader);
+    assert.ok(!(await page.locator('#call-identity').innerText()).includes('Camille'));
+    const resetProgress=await page.evaluate(()=>{
+      const previous=window.fixtureSockets[0];closeUtterances();call='new-call';seq++;arm(seq);openAudioStream(take);paintIdentity();
+      const progressAfterReset=document.getElementById('voice-progress').innerText;
       previous.onmessage({data:JSON.stringify({type:'speaker_progress',call_id:'fixture-call',items:[{name:'STALE_OLD_CALL',ready:true,unique_ms:12000}]})});
       window.fixtureSockets.at(-1).onmessage({data:JSON.stringify({type:'speaker_progress',call_id:'fixture-call',items:[{name:'STALE_WRONG_CALL',ready:true,unique_ms:12000}]})});
+      return progressAfterReset;
     });
-    assert.equal(await page.locator('#voice-progress').innerText(),before);
+    assert.equal(await page.locator('#voice-progress').innerText(),resetProgress);
     assert.ok(!(await page.locator('#voice-progress').innerText()).includes('STALE_'));
+    assert.ok(!/Camille|Alice/.test(await page.locator('#call-identity').innerText()),'A new call cannot inherit a retained speaker.');
+    assert.equal(await page.evaluate(()=>conversationSpeakerRevision),-1);
+    await page.evaluate(()=>supervision());
+    assert.ok(!/Camille|Alice/.test(await page.locator('#call-identity').innerText()),'Late old-call supervision cannot restore the old header.');
     assert.deepEqual(errors,[]);assert.deepEqual(aborted,[]);
-    const result={simulated_services:true,logical_audio_seconds:16,microphone_used:false,external_calls:0,
+    const result={simulated_services:true,logical_audio_seconds:24,microphone_used:false,external_calls:0,
       actual_vad_and_eight_second_boundary:true,second_chunk_captured_while_first_pending:true,
       ingest_not_cancelled_by_following_speech:true,no_premature_response:true,ingest_order_preserved:true,
       one_and_two_track_rows_retained:true,ready_voice_is_temporary:true,provisional_rows_do_not_authorize_owner:true,
       verified_owner_live_capture_labeled:true,owner_response_keeps_owner_state:true,verified_separated_stem_rejected:true,
       adaptive_single_and_multiple_counts_visible:true,provisional_continuity_label_without_private_authority:true,
       historical_label_correction_keeps_current_identity:true,closed_and_current_topics_visible:true,
+      retained_owner_header_survives_inconclusive_listen_and_respond:true,retained_header_does_not_verify_row_or_response_audience:true,
+      clear_guest_switch_replaces_retained_header:true,new_call_and_old_supervision_cannot_restore_previous_header:true,
+      stale_same_call_revision_cannot_restore_owner_after_guest_or_empty_focus:true,
       response_waits_for_both_chunks:true,microphone_stays_active:true,
       cross_call_progress_ignored:true,javascript_errors:0};
     console.log(JSON.stringify(result,null,2));

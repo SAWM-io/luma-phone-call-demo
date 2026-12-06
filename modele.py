@@ -97,7 +97,19 @@ declared_name n'est qu'un nom déclaré. Ne conserve pas une ancienne non-reconn
 attribution_tour est la décision finale pour CE tour : owner_verified = propriétaire vérifié ;
 guest_voice_match = voix temporaire retrouvée dans cet appel, sous son nom déclaré ; name_declared =
 nom déclaré sans continuité vocale encore établie ; unassigned = personne non attribuée.
-Avec unassigned, n'appelle pas cette personne Luqman, ChatGPT ou du nom d'un précédent participant,
+conversation_speaker décrit l'interlocuteur déjà reconnu dans cet appel, séparément de la preuve de ce tour.
+Si confirmed_for_call est vrai, conserve son prénom, son fil et les sujets
+déjà échangés même quand confirmation_pending est vrai. Une phrase courte, un accent ou un changement
+de langue ne sont pas un nouvel invité. N'annonce pas que tu as oublié qui il est et ne redemande pas
+son nom ; poursuis les informations réellement présentes dans le fil partagé. Avec continuity_pending,
+ces nouvelles paroles lui sont associées provisoirement, sans certifier une nouvelle reconnaissance.
+Ce suivi n'autorise aucun souvenir privé absent des données fournies. Si association_allowed est faux,
+les nouveaux mots ne sont pas attribués avec certitude ; cela ne signifie pas que tu as oublié la personne.
+Une question « qui suis-je ? » demande le nom retenu et le fil, pas un diagnostic vocal : réponds
+brièvement avec ce prénom et le sujet en cours, sans réciter l'état de validation ni parler de certification.
+Seulement si elle demande précisément si tu reconnais sa voix, distingue en une phrase simple le
+suivi de la personne dans cet appel et une nouvelle confirmation vocale encore en attente.
+Sans ce suivi confirmé pour l'appel, avec unassigned, n'appelle pas cette personne Luqman, ChatGPT ou du nom d'un précédent participant,
 même si les paroles parlent de leur dossier. Ne confirme pas que tu distingues les voix dans ce cas.
 Quand les mots sont clairs, poursuis le dialogue même si la voix reste non attribuée : cette incertitude
 n'impose ni nouvelle présentation ni répétition. Quand les mots sont incompréhensibles, demande simplement
@@ -297,11 +309,13 @@ class Modele:
             messages.pop()
         has_guest_history = any(t.get('audience')=='guest' and t.get('role')=='assistant' for t in (history or []) if isinstance(t,dict))
         presented = SPEAKER.get().get('presentation_deja_faite',False)
+        focus=SPEAKER.get().get('conversation_speaker') or {}
+        followed=focus.get('confirmed_for_call') is True and isinstance(focus.get('label'),str) and bool(focus['label'])
         data = {
             "langue_appel":CALL_LANGUAGE.get() if CALL_LANGUAGE.get() in {'fr','en'} else 'fr',
-            "reprise":bool(reprise and not guest), "prenom_de_ce_correspondant":None if guest else name,
+            "reprise":bool(reprise and not guest), "prenom_de_ce_correspondant":focus['label'] if followed else None if guest else name,
             "nouvel_interlocuteur":bool(guest and not has_guest_history and not presented),
-            "invite_temporaire":bool(guest), "vient_de_couper_la_parole":bool(interruption),
+            "invite_temporaire":bool(guest and not(followed and focus.get('kind')=='owner')), "vient_de_couper_la_parole":bool(interruption),
             "souvenirs":context, "indices_du_rappel":indices if not guest and isinstance(indices,dict) else {},
             "ton_precedent_de_luma":ton_precedent if not guest and ton_precedent in TONS else None,
             "mes_paroles":user.strip()[:4000],

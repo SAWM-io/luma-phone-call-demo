@@ -13,6 +13,24 @@ from expression import Replique, TONS, avis_valide, contexte_experience, refus_n
 from voix_luma import TONS as PROFILS_VOCAUX
 
 class ModeleTest(unittest.IsolatedAsyncioTestCase):
+    async def test_retained_owner_is_not_a_new_guest_but_private_inputs_stay_closed(self):
+        from temps_reel import SPEAKER
+        focus={'speaker_id':'owner','label':'Camille','kind':'owner','confirmed_for_call':True,
+               'confirmation_pending':True,'association_allowed':True,'private_authorized':False}
+        token=SPEAKER.set({'attribution_tour':'continuity_pending','conversation_speaker':focus})
+        result={'choices':[{'message':{'content':json.dumps({'texte':'Oui Camille, continuons.','ton':'pose'})}}]}
+        try:
+            with patch.object(modele,'_key',return_value='factice'),patch.object(modele,'_api',return_value=result) as api:
+                await modele.Modele().expression([{'role':'user','content':'PRIVATE_HISTORY'}],
+                    'Do you know who you are talking to?', ['PRIVATE_MEMORY'],False,guest=True)
+        finally:SPEAKER.reset(token)
+        payload=api.call_args.args[2];data=json.loads(payload['messages'][-1]['content'])
+        self.assertEqual(data['prenom_de_ce_correspondant'],'Camille')
+        self.assertFalse(data['invite_temporaire'])
+        self.assertEqual(data['souvenirs'],[])
+        self.assertNotIn('PRIVATE_HISTORY',str(payload));self.assertNotIn('PRIVATE_MEMORY',str(payload))
+        self.assertFalse(data['interlocuteur_actuel']['conversation_speaker']['private_authorized'])
+
     async def test_shared_voice_threads_and_native_call_proofs_remain_distinct(self):
         from temps_reel import CALL_THREADS, CALL_EVIDENCE
         threads=[{'speaker_id':'speaker_live_demo','label':'Invitée','provisional':True,

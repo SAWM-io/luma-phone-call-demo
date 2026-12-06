@@ -189,7 +189,16 @@ class LiveSpeakers(unittest.TestCase):
         self.assertFalse(ingest.is_alive());self.assertFalse(answer.is_alive())
         call=self.model.calls[0];self.assertTrue(any(row['turn_id']=='queued' for row in call['shared']))
         self.assertEqual((call['history'],call['memories']),([],[]));self.assertNotIn('PRIVATE_OWNER_FIXTURE',str(call))
-        self.assertEqual(call['speaker']['attribution_tour'],'unassigned')
+        self.assertEqual(call['speaker']['attribution_tour'],'continuity_pending')
+        retained=call['speaker']['conversation_speaker']
+        self.assertEqual(retained['speaker_id'],'owner')
+        self.assertFalse(retained['private_authorized'])
+        self.assertFalse(retained['identity_authorization'])
+        self.assertIsNone(call['speaker']['verified_name'])
+        quote=next(row for row in call['shared'] if row['turn_id']=='queued' and row['role']=='user')
+        self.assertEqual(quote['speaker_id'],'unknown')
+        self.assertFalse(quote['verified'])
+        self.assertEqual(quote['candidate_speaker_id'],'owner')
         self.assertEqual((len(self.mem.adds),len(self.mem.compares),len(self.mem.reads),len(self.mem.writes)),before)
 
     def test_late_ingestion_after_hangup_cannot_enter_new_call_context(self):

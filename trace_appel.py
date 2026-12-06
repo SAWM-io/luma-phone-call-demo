@@ -25,7 +25,7 @@ speaker speaker.preview speaker.scores speaker.changed speaker.verified
 speaker.native_receipt speaker.prefetch speaker.conflict speaker.assigned
 speaker.pending speaker.error speaker.native_error
 speaker.relabel speaker.relabelled speaker.reference
-speaker.sample speaker.recheck speaker.name_requested language.changed
+speaker.sample speaker.recheck speaker.name_requested speaker.validation language.changed
 overlap.analysis overlap.gated
 memory.query memory.result memory.error memory.prefetch memory.confirmed
 memory.started memory.done memory.wait memory.cache memory.reuse memory.route
@@ -68,7 +68,7 @@ scope_changed speaker_changed topic_changed expired stale_scope unavailable
 pending cancelled verified_owner invalid_optional_annex kept_delivered_speech
 provider_timeout read_timeout deadline cache_hit cache_miss explicit_history
 shared_continuation cache_warm insufficient_audio ambiguous different_voice
-late_receipt matched missing_reference buffer_full io_error final_audio anonymous_speaker
+late_receipt matched missing_reference buffer_full io_error final_audio anonymous_speaker retained_speaker
 """.split())
 CODES = frozenset("""
 provider_timeout provider_network provider_blank_json provider_blank

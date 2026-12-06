@@ -1,4 +1,14 @@
-# Luma real-time architecture · version 23
+# Luma real-time architecture · version 24
+
+## Retained focus and exact voice proof
+
+`SpeakerFocus` retains a previously recognized owner/named guest for the current physical call independently of this take's private authorization. Repeated clean weak, missing or ambiguous observations keep that label with `confirmation_pending=true`; elapsed silence or the ASR language does not by itself clear it. Shared words may receive a provisional `continuity_pending` association, never a verified attribution. Raw uncertainty/unavailability keeps the last name but pauses association. Handoff, contradictory self-identification, raw overlap or reliable different-voice evidence clears the active focus. Every snapshot explicitly has `private_authorized=false` and carries a monotonic revision so stale UI updates cannot replace newer state.
+
+Display switching uses hysteresis: a different known candidate must reach 0.80 and beat the retained reference by 0.10, with at least 700 useful milliseconds in the complete take. A strong anti-focus score of 0.20 or below is considered only on a complete take with at least two useful seconds. These are uncalibrated cosines, not identity probabilities. The owner classifier's existing 0.70 threshold and 0.06 all-competitor margin remain separate and unchanged. A short preview at 0.38 or below suspends speculative private preview and records suspicion; irreversible WebSocket take-level change needs a fuller score at or below 0.20 over at least two useful seconds, or a reliably separated known challenger with at least 700 useful milliseconds. Weak owner observations do not create or teach phantom guests.
+
+`FocusVoiceWindow` can join consecutive clean pending-owner takes as a candidate for background native verification. Each clip needs at least 700 useful milliseconds and cosine 0.66 against both the first fixed vector and most recent vector; no absolute owner-match floor is used to construct this candidate. Unique audio digests prevent replay credit. Bounds are six clips, twelve seconds/384,000 PCM bytes and a twenty-second lifetime from the first accepted clip. At least three useful seconds and 96,000 bytes are required before emission; incompatibility, invalid input or a barrier discards the window. Only bounded RAM audio/vectors are held, and call/profile/focus changes clear them.
+
+An emitted aggregate uses a synthetic validation turn ID, separate from actual heard turns. Native receipt handling checks the call, profile and focus-generation guard after awaits; a handoff, uncertainty barrier or reset invalidates late work. A valid receipt may add a future comparison variant but cannot restore the current identity/private prompt, retroactively verify a constituent utterance, relabel its quote or import it into the personal journal. The next complete capture must still pass ordinary verification. Original-audio guards and exact current-turn proof remain authoritative.
 
 ## Bilingual continuity and temporary names
 
@@ -132,6 +142,7 @@ Supervision buffers are bounded in RAM. Text events are filtered to the active c
 - `memoire.py`: nonblocking read snapshots, shared transport, native TSST/Flashback, strict evidence integrity and detailed voice verdicts.
 - `memoire_appel.py`, `contexte_appel.py`, `dossiers_appel.py`: signed shared quotes/corrections, durable projections and profile bindings, attributed live threads and bounded topic hints.
 - `speaker_naming.py`, `speaker_recheck.py`, `identite.py`: playback-aware temporary names, bounded anonymous native retries and French/English declaration parsing.
+- `speaker_focus.py`, `focus_voice_window.py`: retained conversational labels and bounded coherent candidate audio, separate from private authorization.
 - `app.js`, `index.html`, `style.css`: partial transcription, response prefetch and scheduled playback, interruption metrics and the live console in the SAWM design.
 - `temps_reel.py`, `audio_flux.py`, `transcrire_flux.swift`, `recherche.py`: orchestration primitives, local streaming STT and read-only specialists.
 - `lancer.py`, launcher scripts, setup files: version-aware deployment and standalone setup.
@@ -139,7 +150,7 @@ Supervision buffers are bounded in RAM. Text events are filtered to the active c
 
 ## Historical component notes
 
-The versioned sections below record earlier behavior and measurements. Current v23 scope, overlap handling, thresholds and cache/proof rules above take precedence over superseded implementation descriptions.
+The versioned sections below record earlier behavior and measurements. Current v24 scope, overlap handling, thresholds and cache/proof rules above take precedence over superseded implementation descriptions.
 
 ## Version 8 additions
 

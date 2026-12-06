@@ -59,6 +59,10 @@ class SentinelContinuity(unittest.TestCase):
 
     def test_definite_new_tail_cannot_be_overridden_by_an_owner_prefix(self):
         self.ready_owner();tid='new_tail';original=self.voices.embed;durations=[]
+        def known_challenger():
+            vector=(0.,1.,0.)+(0.,)*253
+            self.state().worlds.guests['speaker_other']=Monde('speaker_other',anchor=vector,anchors=[vector])
+        self.client.portal.call(known_challenger)
         async def embed(pcm):
             durations.append(len(pcm)//32);return await original(pcm)
         with patch.object(self.voices,'embed',side_effect=embed),patch('serveur.TranscriptionFlux',PartialASR):

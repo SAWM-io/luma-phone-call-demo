@@ -4,7 +4,13 @@ A SAWM voice-agent demo powered by Basira. Talk naturally, interrupt Luma, drop 
 
 **Try it:** [Mac setup](SETUP.md), then open `http://127.0.0.1:8791`. Select **Français ou langue du rappel**, **Français** or **English** before the call, choose **Faire sonner**, **Décrocher**, and allow microphone access. Existing voice profiles are preserved. A new profile requires consent. Spoken French/English language requests also work during the call. Repository documentation is English.
 
-## Current release · version 23
+## Current release · version 24
+
+Luma now keeps the recognized owner or named guest as the conversational focus during clean weak/missing voice observations, a language switch or a long pause within the same call. The header marks confirmation as pending instead of forgetting the name. This retained name supports provisional shared conversation only: private recall and personal writes still require the existing fresh exact voice proof.
+
+A handoff, contradictory identity, overlap or reliable different-voice evidence suspends that focus. Uncertain/unavailable raw analysis preserves the last name while pausing new associations. A short low-scoring preview is a suspicion to check against fuller audio, rather than an irreversible speaker change or a new guest to learn. Versioned focus updates prevent a late response from overwriting newer display state.
+
+Several coherent clean pending-owner takes can form one bounded RAM-only sample for background native verification. Every snippet needs at least 700 useful milliseconds and must match both the first and most recent snippet at 0.66 or above. At least three useful seconds are required, with a twenty-second lifetime and a twelve-second/six-clip cap. A positive background receipt can improve future reference comparisons; it cannot identify the current turn, relabel old quotes, write them into the owner journal or open private context.
 
 French/English speech uses the same local speaker matcher, independently of transcription language. An anonymous stable voice can receive a bounded fresh native comparison instead of remaining permanently in a temporary guest group: at least three useful seconds, at most three retries per voice and a twelve-second cooldown, all within this call. No name or language choice counts as identity proof.
 
@@ -20,7 +26,7 @@ The bounded topic index separates identifiers and subjects such as an invoice, t
 
 The existing adaptive single/switch/multiple-voice monitor, original-audio overlap guard, bounded continuity hold and immutable owner-reference rules remain in force. Provisional labels and absence of another detected voice never authorize private memory. A new take invalidates response proof; only fresh exact verification can reopen personal context. Existing personal journals are preserved.
 
-The Python suite passed 554 tests (one optional native-language test skipped and passed separately); full and progressive Chrome checks passed with zero JavaScript errors. Controller recovery/naming checks use simulated native services; the v23 acoustic experiment uses real installed WeSpeaker and Apple ASR without a Cloud call, microphone or human recording. Earlier [v22 bilingual ASR checks](essais/audio-fr-en-v22.json) and memory results retain their historical scope. Access remains limited to 48 hours, which is not remote deletion. See [validation](VALIDATION.md) and [setup](SETUP.md#shared-call-memory) for results, limits and forgetting. No telephone end-to-end latency or population recognition guarantee is claimed.
+Focus/window tests exercise control flow and bounds with simulated providers. A user-supplied call trace is diagnostic evidence, not independent speaker ground truth. The v23 acoustic experiment and [v22 bilingual ASR checks](essais/audio-fr-en-v22.json) remain historical; no new Cloud or real-human recognition result is claimed for v24. Access remains limited to 48 hours, which is not remote deletion. See [validation](VALIDATION.md) and [setup](SETUP.md#shared-call-memory) for results, limits and forgetting. No telephone end-to-end latency or population recognition guarantee is claimed.
 
 ## Release history
 

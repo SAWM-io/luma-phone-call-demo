@@ -2,6 +2,17 @@
 const el = id => document.getElementById(id);
 const device = document.querySelector('.device');
 let currentSpeakerName='',currentSpeakerKey='',callLanguage='fr';
+let conversationSpeaker=null;
+let conversationSpeakerRevision=-1;
+function updateConversationSpeaker(payload){
+  if(!payload||!Object.hasOwn(payload,'conversation_speaker'))return;
+  const row=payload.conversation_speaker;
+  if(Number.isInteger(row?.revision)){
+    if(row.revision<conversationSpeakerRevision)return;
+    conversationSpeakerRevision=row.revision;
+  }
+  conversationSpeaker=row?.confirmed_for_call===true&&typeof row.speaker_id==='string'&&typeof row.label==='string'?row:null;
+}
 const voiceStatus=document.createElement('p');
 voiceStatus.id='call-identity';voiceStatus.hidden=true;voiceStatus.setAttribute('role','status');
 el('guide').after(voiceStatus);
@@ -64,7 +75,8 @@ function paintSpeakerHint(row){
 function paintIdentity(){
   voiceStatus.hidden=!call||!answerReady;
   if(voiceStatus.hidden){voiceStatus.textContent='';return;}
-  const text=identity==='owner'?'Voix reconnue pour cet appel.':identity==='guest'?(currentSpeakerName?currentSpeakerName+' · nom déclaré, contexte séparé de cet appel.':'Autre voix · contexte séparé de cet appel.'):'Vérification du profil inscrit en cours · environ 3 secondes de parole utile, en un ou plusieurs tours.';
+  const text=conversationSpeaker?conversationSpeaker.label+' · interlocuteur suivi'+(conversationSpeaker.confirmation_pending?' · confirmation en parallèle.':conversationSpeaker.kind==='owner'?' · voix reconnue pour cet appel.':' · référence temporaire de cet appel.'):
+    identity==='owner'?'Voix reconnue pour cet appel.':identity==='guest'?(currentSpeakerName?currentSpeakerName+' · nom déclaré, contexte séparé de cet appel.':'Autre voix · contexte séparé de cet appel.'):'Vérification du profil inscrit en cours · environ 3 secondes de parole utile, en un ou plusieurs tours.';
   if(voiceStatus.textContent!==text)voiceStatus.textContent=text;
 }
 const controls = {idle:'Faire sonner', preparing:'Préparation…', ringing:'Décrocher', opening:'Connexion…',
@@ -135,11 +147,11 @@ function separatedRows(items){
 }
 function capturedRows(items){
   if(!Array.isArray(items)||!items.length||items.length>2)return false;
-  if(items.some(item=>!item||!(item.verified===false||item.verified===true&&item.recognition==='live_audio'&&item.speaker_id==='owner')||!['separated_audio','live_audio'].includes(item.recognition)||typeof item.text!=='string'||typeof item.turn_id!=='string'))return false;
+  if(items.some(item=>!item||!(item.verified===false||item.verified===true&&item.recognition==='live_audio'&&item.speaker_id==='owner')||!['separated_audio','live_audio','continuity_pending'].includes(item.recognition)||typeof item.text!=='string'||typeof item.turn_id!=='string'))return false;
   for(const item of items){
     if(el('transcript').querySelector('[data-turn-id="'+CSS.escape(item.turn_id)+'"]'))continue;
     const row=note('Vous',item.text);row.dataset.turnId=item.turn_id;row.dataset.source=item.recognition;
-    labelSpeaker(row,item.name,item.verified,item.verified?'live_audio':'separated_audio');
+    labelSpeaker(row,item.recognition==='continuity_pending'?item.candidate_label:item.name,item.verified,item.recognition==='continuity_pending'?'continuity_pending':item.verified?'live_audio':'separated_audio');
   }
   return true;
 }
@@ -713,6 +725,7 @@ async function supervision(){
     if(!r.call||r.call.id===call)paintDossiers(r.call_dossiers,r.dossier_state);
     showOverlap(r.overlap);
     if(call&&r.call?.id===call){
+      updateConversationSpeaker(r);paintIdentity();
       for(const update of r.speaker_updates||[]){
         const row=el('transcript').querySelector('[data-turn-id="'+CSS.escape(update.turn_id)+'"]');
         if(row&&update.verified===true&&update.source==='native_full_utterance'){
@@ -732,7 +745,8 @@ async function supervision(){
     el('metric-recall').textContent=format(metrics.recall_ms);
     el('metric-tokens').textContent=(r.usage?.prompt_tokens||0)+' entrée · '+(r.usage?.completion_tokens||0)+' sortie';
     el('metric-writes').textContent=[['queued','en file'],['accepted','reçus'],['confirmed','confirmés'],['failed','en échec']].map(([k,v])=>(r.writes?.[k]||0)+' '+v).join(' · ');
-    el('supervisor-state').textContent=r.call?r.call.phase+' · '+r.call.identity+' · '+(r.call.language==='en'?'anglais':'français'):'Ligne au repos';
+    const followed=r.call?.id===call?conversationSpeaker:null;
+    el('supervisor-state').textContent=r.call?r.call.phase+' · '+(followed?followed.label+' · suivi'+(followed.confirmation_pending?' à confirmer':''):r.call.identity)+' · '+(r.call.language==='en'?'anglais':'français'):'Ligne au repos';
     const worlds=el('speaker-worlds');worlds.replaceChildren();
     const voices=r.call?.speakers||[];
     if(!voices.length){const li=document.createElement('li');li.textContent='Aucun interlocuteur actif.';worlds.append(li);}
@@ -803,6 +817,7 @@ function ingestClip(){
     try{
       const response=await request('listen',body,ctl.signal),r=await response.json();
       if(!active(stamp)||call!==id)return;
+      updateConversationSpeaker(r);paintIdentity();
       capturedRows(r.separated_transcripts);paintVoiceProgress(r.voice_progress||[]);
       if(r.overlap)showOverlap(r.overlap);
     }catch(error){if(error.name!=='AbortError'&&active(stamp))note('Ligne','Un extrait n’a pas pu être traité. Merci de reprendre ce passage.');}
@@ -823,6 +838,7 @@ async function respondToCaptured(stamp){
     const response=await request('respond',{call_id:id,turn_id:job.id},job.ctl.signal),r=await response.json();
     if(!current(stamp,version)||work!==job)return;
     work=null;identity=r.identity==='owner'?'owner':r.identity==='guest'?'guest':'pending';
+    updateConversationSpeaker(r);
     currentSpeakerName=r.speaker_name||'';currentSpeakerKey=r.speaker_id||'';paintIdentity();
     if(r.say)await speakLine(r.say,stamp,version,r.ton,r.segment_id);
     if(current(stamp,version))listen(stamp);
@@ -903,6 +919,7 @@ async function finishClip(){
         if(!current(stamp,version))continue;
         if(row.type==='sentence')sentence(row);
         if(row.type==='speaker'){
+          updateConversationSpeaker(row);
           t.speakerFinal=true;clearSpeakerHint();
           const nextSpeaker=row.speaker_id||row.identity||'';
           if(currentSpeakerKey&&nextSpeaker!==currentSpeakerKey)hideUnplayedReplies();
@@ -922,6 +939,7 @@ async function finishClip(){
     }
     if(!received)throw new Error('Le dialogue a été interrompu.');
     const r=received;
+    updateConversationSpeaker(r);
     if(!separatedLogged&&r.separated_transcripts?.length)separatedLogged=separatedRows(r.separated_transcripts);
     if(r.overlap)showOverlap(r.overlap);
     t.speakerFinal=true;clearSpeakerHint();
@@ -967,7 +985,7 @@ function loadPending(){try{const p=JSON.parse(localStorage.getItem(pendingKey));
 function savePending(p){try{if(p)localStorage.setItem(pendingKey,JSON.stringify(p));else localStorage.removeItem(pendingKey);}catch{}}
 let pending=loadPending(), oldId=pending?.id||null;
 function cancelMedia(){clearSpeakerHint();clearTimeout(captureReplyTimer);pendingCapturedReply=false;captureResponding=false;captureJobs.clear();voiceProgress.replaceChildren();voiceProgress.hidden=true;if(take?.ws)take.ws.close();clearPickup();clearTimeout(silenceTimer);silenceTimer=null;generation++;work=null;answerReady=false;answering=false;stopRing();stopSpeech();releaseMic();for(const ctl of waiting)ctl.abort();waiting.clear();clearTimeout(callbackTimer);callbackTimer=null;liveSince=0;}
-function closeUtterances(){heardWaits.length=0;identity='pending';currentSpeakerName='';currentSpeakerKey='';clearJournal();paintCallThreads([],{});paintDossiers([],{});el('last-recall').textContent='Aucun';el('consent').checked=false;purgeConfirm=false;el('forget-info').hidden=true;el('forget-cancel').hidden=true;el('forget').textContent=forgetLabel();}
+function closeUtterances(){conversationSpeaker=null;conversationSpeakerRevision=-1;heardWaits.length=0;identity='pending';currentSpeakerName='';currentSpeakerKey='';clearJournal();paintCallThreads([],{});paintDossiers([],{});el('last-recall').textContent='Aucun';el('consent').checked=false;purgeConfirm=false;el('forget-info').hidden=true;el('forget-cancel').hidden=true;el('forget').textContent=forgetLabel();}
 async function begin(wasCallback=false){
   if(busy||finishing||(!wasCallback&&state!=='idle')||(wasCallback&&state!=='callback'))return;
   const stamp=++seq;busy=true;call=null;cancelMedia();closeUtterances();paint('preparing',wasCallback?'Luma rappelle sur votre ligne locale…':'Ouverture de la ligne locale…');
