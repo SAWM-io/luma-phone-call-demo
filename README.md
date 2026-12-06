@@ -4,13 +4,17 @@ A SAWM voice-agent demo powered by Basira. Talk naturally, interrupt Luma, drop 
 
 **Try it:** [Mac setup](SETUP.md), then open `http://127.0.0.1:8791`. Choose **Faire sonner**, **Décrocher**, and allow microphone access. Existing voice profiles are preserved. A new profile requires consent. The interface is French; explicit live requests select French or English speech. Repository documentation is English.
 
-## Current release · version 20
+## Current release · version 21
+
+A short clean observation with a missing or weak embedding no longer immediately loses the established speaker focus. One observation of at most 1.4 seconds can hold that soft focus for up to two seconds; replay cannot extend it. This hold grants no private access and still requires comparison against all known voices. Uncertain/mixed raw audio, a handoff, a different voice or an ambiguous competitor cancels it. When safe, a weak short sentinel can be checked against fuller audio from that same take, without concatenating earlier speakers.
+
+Complete verified clean owner speech with at least two seconds of useful audio can retain coherent local reference variants. The original owner reference remains fixed, every variant must still match it at 0.70 or above and beat competing voices by the existing 0.06 margin, and at most three auxiliary references are kept. Weak/grace observations, guests, handoffs and overlap cannot teach owner references. These rules improve continuity without lowering private-access thresholds or allowing reference drift.
 
 An adaptive monitor estimates whether one voice is stable, a handoff needs checking, or multiple voices have been heard. This is a soft processing-cost hint, not a physical headcount or identity proof. Stable speech uses a lighter local sentinel; original-audio overlap detection and the full private-access comparison remain in place. Positive overlap anywhere in the take keeps mixed audio out of owner verification and personal writes.
 
 Authorized owner recall can start alongside transcription. A bounded, profile-scoped 60-second cache survives ordinary follow-ups and is sealed during uncertainty rather than erased. An explicit same-dossier reference with a matching topic can reuse its evidence; dated history and a different named topic retain separate routing. A completed clean long-speech chunk can authorize its response from fresh full-sample proof. Starting new audio invalidates that proof and private response-cache replay. Shared dialogue and attributed speaker threads remain available through handoffs.
 
-The final Python run completed **392 tests in 22.783 seconds with one optional English test skipped**. Full and progressive Chrome regressions passed with zero JavaScript errors. The [v20 qualification receipt](essais/pertinence-v20.json) distinguishes two real Flash requests made before the follow-up fix from the post-fix audio/payload/cache replay. Native owner identity and personal recall were mocked in that qualification. It establishes neither real-human recognition accuracy nor end-to-end telephone latency. See [validation](VALIDATION.md) for the exact scope.
+The final Python run completed **421 tests in 24.462 seconds with one optional English test skipped**. The [v21 local qualification](essais/continuite-v21.json) uses existing synthetic speech with real installed WeSpeaker and overlap detection, without provider API calls or personal-memory operations. It does not show a universal one-second extractor failure or human recognition performance. See [validation](VALIDATION.md) for the precise scope. The earlier [v20 receipt](essais/pertinence-v20.json) remains a separate real-Flash/replay experiment.
 
 ## Release history
 

@@ -1,5 +1,6 @@
 """Score current audio against every within-call voice reference. No calibrated probabilities."""
 import math
+from itertools import islice
 from continuite_vocale import MATCH, DIFFERENT
 
 MARGIN = .06
@@ -36,3 +37,38 @@ def comparer(vector, owner_refs=(), guests=()):
             'match_threshold':threshold,'owner_match_threshold':MATCH,'guest_match_threshold':GUEST_MATCH,
             'different_threshold':DIFFERENT,'margin_threshold':MARGIN,
             'score_kind':'cosine_similarity','calibrated_probability':False}
+
+
+def _unit_reference(value):
+    try:
+        vector=tuple(float(x) for x in islice(value,513))
+        if (1<=len(vector)<=512 and all(math.isfinite(x) for x in vector)
+                and .999<sum(x*x for x in vector)<1.001):return vector
+    except (TypeError,ValueError,OverflowError):pass
+    return None
+
+
+def learn_owner_reference(vector,canonical,references,guests=(),*,voiced_ms=0,verified=False):
+    """Retain coherent within-call variants after a complete verified clean turn.
+
+    The caller owns raw-mixture/handoff checks. This helper never grants identity,
+    lowers thresholds, changes the native canonical or learns through a weak
+    intermediate reference. Refusal returns a copy without mutating its input.
+    """
+    try:existing=list(references)
+    except TypeError:return []
+    # Application references are already bounded; keep that invariant even if
+    # an internal caller accidentally supplies a longer history.
+    if len(existing)>4:existing=[existing[0],*existing[-3:]]
+    if (verified is not True or type(voiced_ms) not in (int,float)
+            or not math.isfinite(voiced_ms) or voiced_ms<2000):return existing
+    current=_unit_reference(vector);native=_unit_reference(canonical)
+    if current is None or native is None or len(current)!=len(native):return existing
+    checked=[_unit_reference(ref) for ref in existing]
+    if any(ref is None or len(ref)!=len(native) for ref in checked):return existing
+    if checked and checked[0]!=native:return existing
+    owner_refs=checked or [native]
+    if resemblance(current,[native])<MATCH:return existing
+    if comparer(current,owner_refs,guests)['candidate']!='owner':return existing
+    if resemblance(current,owner_refs)>=.995:return existing
+    return [native,*(owner_refs[1:]+[current])[-3:]]

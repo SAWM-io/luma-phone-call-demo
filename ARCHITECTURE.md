@@ -1,10 +1,14 @@
-# Luma real-time architecture · version 20
+# Luma real-time architecture · version 21
 
 ## Data flow
 
 The adaptive monitor is a bounded cost planner, not an identity authority. In a stable single-voice state, original audio still passes the overlap detector, then a short same-active sentinel checks for change. The final private decision always compares known competitors. Positive overlap, a different voice or an explicit handoff invalidates speculative private previews. A confirmed overlap earlier in a take cannot be erased by a later clean tail.
 
 Monitor modes are `discovering`, `single`, `switching` and `multiple`. Counts describe observed voice hypotheses, not people physically present. WebSocket and final observations of one take can both contribute to this soft stability estimate; its observation count is not evidence of independent recordings. It cannot grant private access or replace the final comparison. The separate fragment bank deduplicates original-time speech coverage before accumulating temporary references.
+
+For an already established focus, one clean inconclusive observation of at most 1,400 ms may retain its label for a two-second continuity hold. During the hold, `compare_all` remains true and `private_authorized` remains false. Replayed observations cannot extend or repair the hold; expiry or a second inconclusive observation suspends it. Raw uncertainty/overlap, an announced handoff, a different voice or competing ambiguous matches cancel it. A fresh adequate match is required to recover ordinary continuity.
+
+The short sentinel may retry with fuller useful speech from its own original take only when there is no definite change or ambiguous competitor and that take has no overlap/handoff/change history. No earlier speaker's audio is prepended. This retry is separate from owner-reference learning: only complete verified original clean owner speech with at least 2,000 ms of useful audio can add a variant. The native canonical stays immutable; a variant must independently meet its 0.70 floor and win the all-competitor comparison with the 0.06 margin. Storage is bounded to that canonical plus three auxiliary references. Weak chains, grace holds, declared guests, handoffs and overlap cannot teach it.
 
 Owner personal recall runs concurrently with incoming ASR only after a clean owner preview tied to the current call, profile and voice epoch. The cache is bounded by topic, profile, epoch and time; an unknown turn sees only shared context. A completed clean long capture can establish its own native/local proof. Its later response revalidates the captured profile, epoch, heard revision and audio revision before model invocation and after awaits. Starting new audio also invalidates private response-cache replay. Historical queries use dated native recall, while ordinary continuations use targeted quick reads or the retained cache.
 
@@ -111,7 +115,7 @@ Supervision buffers are bounded in RAM. Text events are filtered to the active c
 
 ## Historical component notes
 
-The versioned sections below record earlier behavior and measurements. Current v20 scope, overlap handling, thresholds and cache/proof rules above take precedence over superseded implementation descriptions.
+The versioned sections below record earlier behavior and measurements. Current v21 scope, overlap handling, thresholds and cache/proof rules above take precedence over superseded implementation descriptions.
 
 ## Version 8 additions
 

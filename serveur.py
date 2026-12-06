@@ -35,7 +35,7 @@ from audio_flux import TranscriptionFlux
 from continuite_vocale import ContinuiteVocale
 from interlocuteurs import Monde, MondesAppel
 from accumulation_voix import VoiceAccumulator
-from suivi_voix import comparer, resemblance
+from suivi_voix import comparer, resemblance, learn_owner_reference
 from contexte_appel import FilAppel, historical_request
 from trace_appel import TraceAppel
 from conversation_monitor import ConversationMonitor, handoff_cue
@@ -661,7 +661,7 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
 
     @app.get("/api/ligne")
     async def line():
-        return {"service":"sawm-appel-vocal-local","version":20}
+        return {"service":"sawm-appel-vocal-local","version":21}
 
     @app.get("/api/status")
     async def status():
@@ -1213,6 +1213,17 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         # private scope. The one in-flight embedding may seed its exact guest later.
         return {'decision':'uncertain','score':None}
 
+    def learn_clean_owner(c,tid,vector,voiced_ms,*,clean=False):
+        session=c.live_sessions.get(tid) or {}
+        if (not clean or not c.verified_turn or c.identity!='owner' or c.profile!=c.owner_profile
+                or session.get('had_overlap') or session.get('had_voice_change') or session.get('handoff_announced')):return
+        refs=learn_owner_reference(vector,c.voice_anchor,c.owner_references,c.worlds.guests.values(),
+                                  voiced_ms=voiced_ms,verified=True)
+        if refs!=c.owner_references:
+            c.owner_references=refs
+            supervision.event('speaker.reference',call_id=c.id,turn_id=tid,epoch=c.epoch,
+                speaker_id='owner',method='local',reason='final_audio',reference_count=len(refs),voiced_ms=voiced_ms)
+
     def track_voice(c,vector,tid,provisional):
         snapshot=comparer(vector,c.owner_references or ([c.voice_anchor] if c.voice_anchor else []),c.worlds.guests.values())
         snapshot['best_score']=max((r['score'] for r in snapshot['candidates']),default=None)
@@ -1224,6 +1235,10 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
         supervision.event('speaker.preview' if provisional else 'speaker.scores',call_id=c.id,turn_id=tid,
                           epoch=c.epoch,**{k:v for k,v in snapshot.items() if k not in ('turn_id','at_ms')})
         return snapshot
+
+    def exact_voice_margin(scored):
+        eligible=[row for row in scored['candidates'] if not row.get('identity_conflict') and not row.get('owner_reference')]
+        return eligible[0]['score']-eligible[1]['score'] if len(eligible)>1 else None
 
     def retain_guest_reference(c,task,tid,world,digest,voiced_ms):
         async def bind():
@@ -1376,11 +1391,34 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     active_score=resemblance(vector,active_refs)
                     changed=bool(before['active_sid'] and (candidate and candidate!=before['active_sid']
                                  or active_score is not None and active_score<=.38))
+                    # A phonetic fragment may lack enough useful speech. Retry
+                    # only this same clean take, never prepend an earlier voice
+                    # or let its prefix override a definite new-voice tail.
+                    ranked=scored['candidates']
+                    margin=exact_voice_margin(scored)
+                    unresolved=(not ranked or ranked[0]['speaker_id']==before['active_sid']
+                                and (margin is None or margin>=.06))
+                    if (not changed and not candidate and unresolved and not prior_session.get('had_overlap')
+                            and not prior_session.get('had_voice_change') and not prior_session.get('handoff_announced')
+                            and len(watch)<len(payload)):
+                        fuller,full_frames=useful_speech(payload)
+                        if full_frames>frames and full_frames>=70:
+                            full_vector=await observe_voice(c,fuller,tid)
+                            if not live_valid(c,tid,token):return
+                            full_score=track_voice(c,full_vector,tid,True)
+                            if full_vector is not None:
+                                vector=full_vector;scored=full_score;candidate=scored['candidate']
+                                watch=payload;frames=full_frames
+                                full_active=resemblance(full_vector,active_refs)
+                                changed=bool(before['active_sid'] and (candidate and candidate!=before['active_sid']
+                                             or full_active is not None and full_active<=.38))
                     if changed:
                         session=c.live_sessions.get(tid)
                         if session:session['had_voice_change']=True
+                    margin=exact_voice_margin(scored)
                     c.monitor.observe(c.id,c.worlds.active,overlap_status='clean',candidate_sid=candidate,
-                        voice_decision='same' if candidate==before['active_sid'] else 'different' if candidate else 'unknown',
+                        voice_decision='different' if changed else 'ambiguous' if margin is not None and margin<.06
+                            else 'same' if candidate==before['active_sid'] else 'different' if candidate else 'unknown',
                         confident=bool(candidate),voiced_ms=frames*20,
                         observation_id=tid+':'+hashlib.sha256(payload).hexdigest()[:20])
                     session=c.live_sessions.get(tid) or {}
@@ -1391,7 +1429,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                         start_personal_prefetch(c,tid,c.live_partial.get(tid,''))
                     else:invalidate_personal_preview(c,tid)
                     vectors=[vector]
-                    if before['mode']=='single' and candidate==c.worlds.active:
+                    hold=c.monitor.snapshot().get('continuity_hold',False)
+                    if before['mode']=='single' and (candidate==c.worlds.active or hold):
                         updates=[{'speaker_id':None,'candidate_id':'owner','status':'candidate','ready':False}] if candidate=='owner' else []
                     else:
                         watch_start=start_ms+(len(payload)-len(watch))//32
@@ -1783,6 +1822,9 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                     if len(world.sample)>=MAX_SAMPLE and not matched:
                         world.sample.clear();world.voiced=0;world.checked_bytes=0
 
+        if c.verified_turn and not handoff_cue(heard):
+            learn_clean_owner(c,req.turn_id,c.latest_vector,voiced*20,
+                clean=overlap is not None and c.overlap_state.get('status')=='clean')
         shared_followup=c.fil.continues(heard)
         registered=c.fil.user(req.turn_id,c.worlds.active or 'unknown',
                    c.contact if c.verified_turn else c.name or 'Voix non attribuée',heard,verified=c.verified_turn)
@@ -2041,6 +2083,8 @@ def create_app(state_dir=None, memory=None, model=None, continuity=None, voice=N
                             overlap_neutral(c);c.name=claim.get('prenom')
                 else:
                     overlap_neutral(c)
+                if capture_owner:
+                    learn_clean_owner(c,req.turn_id,vectors[0],frames*20,clean=state=='clean')
                 for index,(track,text,update) in enumerate(zip(tracks,texts,updates),1):
                     sid=update.get('speaker_id');candidate=update.get('candidate_id')
                     world=c.worlds.guests.get(candidate)

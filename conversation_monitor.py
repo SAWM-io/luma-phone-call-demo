@@ -7,9 +7,12 @@ competitors. No voice template, audio, transcript or permanent identity lives he
 from collections import OrderedDict
 import math
 import re
+import time
 
 MIN_VOICED_MS=700
 STABLE_OBSERVATIONS=2
+CONTINUITY_HOLD_SECONDS=2.
+CONTINUITY_HOLD_MAX_MS=1400
 
 _QUOTED=re.compile(r'"[^"\n]*"|«[^»]*»|“[^”]*”|(?<!\w)\x27(?:[^\x27\n]|(?<=\w)\x27(?=\w))+\x27(?!\w)')
 _REPORTED=re.compile(r"\b(?:(?:he|she|they|you|we|i)\s+(?:said|says|told|asked)|"
@@ -57,18 +60,56 @@ def _identifier(value,limit=128):
 
 
 class ConversationMonitor:
-    def __init__(self):self.reset()
+    def __init__(self,clock=None):
+        self._clock=clock if clock is not None else time.monotonic
+        self.reset()
 
     def reset(self,call_id=None):
         self.call_id=call_id if _identifier(call_id) else None
         self.active_sid=None;self._external_sid=None
         self.mode='discovering';self._raw='unknown';self._certain=False
         self._stable_sid=None;self._stable_count=0;self._seen=OrderedDict()
+        self._weak_seen=OrderedDict();self._clear_hold()
         self._participants=OrderedDict();self._overlap_seen=False;self.reason='new_call'
+
+    def _clear_hold(self):
+        self._hold_started=None;self._hold_until=None;self._hold_observation=None
 
     def _suspend(self,reason):
         self.mode='switching' if self.active_sid or self._participants or self._overlap_seen else 'discovering'
-        self._certain=False;self._stable_sid=None;self._stable_count=0;self.reason=reason
+        self._certain=False;self._stable_sid=None;self._stable_count=0;self._clear_hold();self.reason=reason
+
+    def _expire_hold(self):
+        if self._hold_until is None:return
+        now=self._clock()
+        if (type(now) not in (int,float) or not math.isfinite(now) or
+                now<self._hold_started or now>=self._hold_until):self._suspend('continuity_hold_expired')
+
+    def _remember_observation(self,observation_id,sid):
+        if _identifier(observation_id,160):
+            self._seen[observation_id]=sid;self._seen.move_to_end(observation_id)
+            while len(self._seen)>64:self._seen.popitem(last=False)
+
+    def _hold_weak(self,observation_id):
+        valid_id=_identifier(observation_id,160)
+        if self._hold_until is not None:
+            if valid_id and observation_id==self._hold_observation:return True
+            if valid_id:
+                self._weak_seen[observation_id]=True
+                while len(self._weak_seen)>64:self._weak_seen.popitem(last=False)
+            self._suspend('second_inconclusive_observation')
+            return False
+        if (self.mode!='single' or not self._certain or
+                valid_id and observation_id in self._weak_seen):return False
+        now=self._clock()
+        if type(now) not in (int,float) or not math.isfinite(now):return False
+        self._hold_started=now;self._hold_until=now+CONTINUITY_HOLD_SECONDS
+        self._hold_observation=observation_id if valid_id else None
+        self._certain=False;self.reason='brief_continuity_hold'
+        if valid_id:
+            self._weak_seen[observation_id]=True;self._weak_seen.move_to_end(observation_id)
+            while len(self._weak_seen)>64:self._weak_seen.popitem(last=False)
+        return True
 
     def _select(self,call_id,active_sid=None):
         if not _identifier(call_id):self.reset();self.reason='invalid_call';return False
@@ -86,12 +127,14 @@ class ConversationMonitor:
         while len(self._participants)>8:self._participants.popitem(last=False)
 
     def snapshot(self):
+        self._expire_hold()
         single=self.mode=='single' and self._certain and self._raw=='clean'
         return {'mode':self.mode,'active_sid':self.active_sid,
                 'detect_raw':True,'raw_mixture_guard':True,
                 'separate':self._raw=='overlap','compare_active_only':single,'compare_all':not single,
                 'sentinel_provisional':True,'embed_clean_only':True,
                 'final_compare_all':True,'private_authorized':False,
+                'continuity_hold':self._hold_until is not None,
                 'participant_count':max(len(self._participants),2 if self._overlap_seen else 0),
                 'stable_observations':self._stable_count,'reason':self.reason}
 
@@ -127,6 +170,12 @@ class ConversationMonitor:
         usable=(duration_ok and confident is True and sid is not None and
                 (voice_decision in {'same','different'} or proven_native))
         if not usable:
+            brief=(type(voiced_ms) in (int,float) and math.isfinite(voiced_ms)
+                   and 0<voiced_ms<=CONTINUITY_HOLD_MAX_MS)
+            if (brief and voice_decision in {'same','unknown'} and
+                    (candidate_sid is None or candidate_sid==self.active_sid)):
+                if self._hold_weak(observation_id):return self.snapshot()
+                if self.reason=='second_inconclusive_observation':return self.snapshot()
             self._suspend('different_voice' if voice_decision=='different' else 'voice_uncertain')
             return self.snapshot()
         if voice_decision=='different' or sid!=self.active_sid:
@@ -134,6 +183,16 @@ class ConversationMonitor:
         duplicate=observation_id in self._seen if _identifier(observation_id,160) else False
         if duplicate and self._seen[observation_id]!=sid:
             self._suspend('observation_conflict');return self.snapshot()
+        if self._hold_until is not None:
+            # Prior evidence only keeps the focus label. A replay cannot repair
+            # uncertainty, extend the deadline, or confer identity authority.
+            fresh=_identifier(observation_id,160) and not duplicate and observation_id not in self._weak_seen
+            if not fresh and not(proven_native and observation_id is None):return self.snapshot()
+            self._clear_hold();self._certain=True;self.mode='single';self._stable_sid=sid
+            self._stable_count=min(STABLE_OBSERVATIONS,max(1,self._stable_count+1))
+            self.reason='clean_continuity_recovered';self._remember(sid)
+            self._remember_observation(observation_id,sid)
+            return self.snapshot()
         if self._stable_sid!=sid:self._stable_sid=sid;self._stable_count=0
         if proven_native:
             self._stable_count=max(1,self._stable_count);self._certain=True;self.mode='single'
@@ -145,7 +204,5 @@ class ConversationMonitor:
             if self._stable_count>=STABLE_OBSERVATIONS:
                 self.mode='single';self._certain=True;self.reason='stable_clean_voice';self._remember(sid)
             else:self._certain=False;self.reason='collecting_clean_voice'
-        if _identifier(observation_id,160):
-            self._seen[observation_id]=sid;self._seen.move_to_end(observation_id)
-            while len(self._seen)>64:self._seen.popitem(last=False)
+        self._remember_observation(observation_id,sid)
         return self.snapshot()

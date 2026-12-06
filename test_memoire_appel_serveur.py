@@ -161,7 +161,7 @@ class CallMemoryController(unittest.TestCase):
         self.assertNotIn('connected',report['call_memory'])
         self.assertFalse(report['call_memory']['expiry_deletes_remote'])
         self.assertEqual(len(report['call_threads']),1)
-        self.assertEqual(self.client.get('/api/ligne').json()['version'],20)
+        self.assertEqual(self.client.get('/api/ligne').json()['version'],21)
 
     def test_forget_reports_partial_remote_failure_and_can_retry(self):
         self.listen('heard');old=self.cid;self.new_call();self.listen('new')

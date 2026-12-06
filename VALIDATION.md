@@ -1,5 +1,15 @@
 # Validation · 6 December 2026
 
+## Version 21 · short-sentinel continuity and bounded owner variants
+
+The final full Python run completed **423 tests in 24.636 seconds, with one optional English test skipped**.
+
+Regression coverage distinguishes a soft focus hold from private authorization: one clean weak/missing observation up to 1.4 seconds, a two-second deadline, no replay extension, cancellation on raw uncertainty/overlap or a handoff/change/ambiguous competitor, and comparison against all voices during the hold. A fuller retry uses only audio from the current take. Competitor margins use unrounded scores; a different voice or ambiguity found by the fuller retry closes soft focus and private preview. Owner-learning cases require at least two useful seconds from complete verified clean original speech, an immutable canonical with a 0.70 floor, a 0.06 competitor margin and at most three auxiliary references. Weak chains, grace observations, guests and mixed/handoff samples cannot teach owner references.
+
+[The local v21 receipt](essais/continuite-v21.json) uses one existing synthetic Thomas/Amélie fixture, the installed WeSpeaker extractor and real raw overlap detection. None of six unmodified one-second windows lacked an embedding, so this fixture does not establish a universal one-second extractor failure. Appended pauses of 400/600/800 ms reduced the last second to 600/400/200 ms of useful speech and produced no short embedding; fuller three-second audio from the same take matched the synthetic owner reference at 0.94688/0.94326/0.93627. These longer embeddings took about 36–41 ms each, a component cost rather than measured end-to-end latency. Five synthetic guest-tail controls allowed no owner fallback.
+
+The reference and tested windows share the same source utterance. This is a limited continuity fixture, not independent human enrollment/recognition or a population false-acceptance estimate. No native identity API, provider API, personal-memory operation, physical microphone or playback was used. Earlier v20 real-Flash observations and replay validation below retain their original scope; they are not new v21 measurements. No real-human recognition rate, physical telephone end-to-end result or latency improvement is claimed.
+
 ## Version 20 · adaptive routing, scoped recall and clean capture
 
 The final full Python run completed **392 tests in 22.783 seconds, with one optional English test skipped**. The final focused capture group also passed all 16 tests; this is a focused grouping, not 16 additional independent tests. Full and progressive Chrome regressions passed with zero JavaScript errors, using simulated services and synthetic microphone input. The progressive suite checks verified owner labels only for clean `live_audio`, rejection of verified separated stems, preservation of server-authorized owner state after `/respond`, provisional guest continuity, adaptive one/multiple-voice counters and capture during a delayed prior ingestion.
