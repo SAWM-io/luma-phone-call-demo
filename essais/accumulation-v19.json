@@ -1,0 +1,130 @@
+{
+  "schema": 1,
+  "purpose": "Earlier call-local guest continuity with unchanged private and learning gates",
+  "synthetic_audio_only": true,
+  "audio_duration_ms": 5837.375,
+  "thresholds": {
+    "guest_continuity_only": 0.66,
+    "owner_local_continuity": 0.7,
+    "canonical_reference_learning": 0.7,
+    "competing_identity_margin": 0.06,
+    "ready_unique_voiced_ms": 2000,
+    "minimum_independent_coverage_ms": 700,
+    "required_independent_observations": 2
+  },
+  "observations": [
+    {
+      "window_start_ms": 0,
+      "window_end_ms": 1000,
+      "provider_status": "overlap",
+      "provider_wall_ms": 259.21,
+      "two_embeddings_wall_ms": 30.88,
+      "sum_processing_wall_ms": 290.09,
+      "guest_status": "collecting",
+      "guest_reason": "new_coverage",
+      "guest_unique_voiced_ms": 920,
+      "guest_independent_observations": 1,
+      "previous_rule_guest_ready": false,
+      "replay_changed_bank": false,
+      "cross_track_cosine": 0.13712
+    },
+    {
+      "window_start_ms": 0,
+      "window_end_ms": 2000,
+      "provider_status": "overlap",
+      "provider_wall_ms": 70.55,
+      "two_embeddings_wall_ms": 57.37,
+      "sum_processing_wall_ms": 127.92,
+      "guest_status": "collecting",
+      "guest_reason": "new_coverage",
+      "guest_unique_voiced_ms": 1700,
+      "guest_independent_observations": 2,
+      "previous_rule_guest_ready": false,
+      "replay_changed_bank": false,
+      "cross_track_cosine": 0.20612
+    },
+    {
+      "window_start_ms": 0,
+      "window_end_ms": 3000,
+      "provider_status": "overlap",
+      "provider_wall_ms": 102.89,
+      "two_embeddings_wall_ms": 90.01,
+      "sum_processing_wall_ms": 192.9,
+      "guest_status": "ready",
+      "guest_reason": "new_coverage",
+      "guest_unique_voiced_ms": 2540,
+      "guest_independent_observations": 3,
+      "previous_rule_guest_ready": false,
+      "replay_changed_bank": false,
+      "cross_track_cosine": 0.28473
+    },
+    {
+      "window_start_ms": 1000,
+      "window_end_ms": 4000,
+      "provider_status": "overlap",
+      "provider_wall_ms": 117.67,
+      "two_embeddings_wall_ms": 94.69,
+      "sum_processing_wall_ms": 212.36,
+      "guest_status": "ready",
+      "guest_reason": "reference_match_only",
+      "guest_unique_voiced_ms": 2540,
+      "guest_independent_observations": 3,
+      "previous_rule_guest_ready": false,
+      "replay_changed_bank": false,
+      "cross_track_cosine": 0.22665
+    },
+    {
+      "window_start_ms": 2000,
+      "window_end_ms": 5000,
+      "provider_status": "overlap",
+      "provider_wall_ms": 94.29,
+      "two_embeddings_wall_ms": 89.15,
+      "sum_processing_wall_ms": 183.44,
+      "guest_status": "ready",
+      "guest_reason": "reference_match_only",
+      "guest_unique_voiced_ms": 2540,
+      "guest_independent_observations": 3,
+      "previous_rule_guest_ready": false,
+      "replay_changed_bank": false,
+      "cross_track_cosine": 0.2204
+    },
+    {
+      "window_start_ms": 3000,
+      "window_end_ms": 5837.375,
+      "provider_status": "overlap",
+      "provider_wall_ms": 91.1,
+      "two_embeddings_wall_ms": 70.8,
+      "sum_processing_wall_ms": 161.9,
+      "guest_status": "ambiguous",
+      "guest_reason": "abstained",
+      "guest_unique_voiced_ms": null,
+      "guest_independent_observations": null,
+      "previous_rule_guest_ready": false,
+      "replay_changed_bank": false,
+      "cross_track_cosine": 0.20227
+    }
+  ],
+  "comparison": {
+    "same_synthetic_fixture": true,
+    "previous_qualified_schedule_ready_at_audio_ms": 4000,
+    "new_schedule_ready_at_audio_ms": 3000,
+    "earlier_by_audio_ms": 1000,
+    "previous_rule_on_new_schedule_ready": false
+  },
+  "assertions": {
+    "guest_ready_earlier_on_this_fixture": true,
+    "owner_candidate_provided_no_private_authority_or_learned_owner_template": true,
+    "one_second_owner_like_fragment_abstained_instead_of_creating_a_clone": true,
+    "replayed_windows_added_no_evidence": true
+  },
+  "targeted_tests": {
+    "run": 66,
+    "result": "passed"
+  },
+  "limitations": [
+    "One two-voice synthetic fixture; no real-human accuracy calibration.",
+    "Reported processing timings cover separation and embeddings only; capture, ASR, recall, model response, network and playback are excluded.",
+    "The last shorter guest fragment remains below the continuity requirement and is left unassigned; readiness is not a promise to identify every fragment.",
+    "The old rule on the new one-second scan schedule did not reach readiness; the earlier four-second reference used the previous scan schedule."
+  ]
+}

@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "purpose": "Historical budget relevance, same-dossier cache and actual native audio routing",
+  "synthetic_audio_only": true,
+  "native_identity_and_personal_memory_mocked": true,
+  "real_basira_operations": 0,
+  "physical_microphone_used": false,
+  "speech_playback_used": false,
+  "prior_real_model_observations": {
+    "actual_deepseek_flash_requests_total": 2,
+    "first_dated_reply_retained": "Il y a deux jours, le budget convenu pour le Luxembourg était de 85 000 euros, avec une réserve de cinq pour cent pour les imprévus. C'est bien ce montant-là que vous voulez comparer au 45 000 euros d'aujourd'hui ?",
+    "first_reply_historical_budget_85000_correct": true,
+    "first_reply_condition_five_percent_correct": true,
+    "first_reply_distinguished_current_45000": true,
+    "second_reply_historical_budget_85000_assertion_passed": true,
+    "second_reply_exact_text_retained": false,
+    "second_reply_condition_checked": false,
+    "limitation": "The second run stopped at the cache-read-count assertion before serializing its reply or checking its condition. These real requests occurred before the followup-cache fix."
+  },
+  "before_followup_fix": {
+    "actual_apple_asr_questions": [
+      "Pour le Luxembourg, quel budget avions-nous convenu il y a deux jours ?",
+      "Pour ce même dossier Luxembourg, redonne-moi le montant et la condition associée"
+    ],
+    "fake_recalls_after_each_turn": [
+      1,
+      2
+    ],
+    "followup_hint": false
+  },
+  "after_followup_fix": {
+    "real_apple_asr": true,
+    "real_wespeaker": true,
+    "real_overlap_detector": true,
+    "actual_flash_requests": 0,
+    "dialogue_replies": "First exact prior real reply replayed for both turns through actual Modele payload assembly; network stubbed.",
+    "full_clean_owner_capture_assertions_passed_for_both_turns": true,
+    "fake_recalls_after_each_turn": [
+      1,
+      1
+    ],
+    "same_topic_cache_reused": true,
+    "followup_hint": true,
+    "model_payloads": [
+      {
+        "actual_asr_words": "Pour le Luxembourg, quel budget avions-nous convenu il y a deux jours ?",
+        "scope": "person/private",
+        "contains_historical_85000": true,
+        "contains_condition_five_percent": true
+      },
+      {
+        "actual_asr_words": "Pour ce même dossier Luxembourg, redonne-moi le montant et la condition associée",
+        "scope": "person/private",
+        "contains_historical_85000": true,
+        "contains_condition_five_percent": true
+      }
+    ],
+    "component_timings": {
+      "apple_asr": [
+        {
+          "audio_ms": 8000.0,
+          "wall_ms": 160.2,
+          "text": "Pour le Luxembourg, quel budget avions-nous convenu il y a deux jours ?"
+        },
+        {
+          "audio_ms": 4697.5,
+          "wall_ms": 155.1,
+          "text": "Pour ce même dossier Luxembourg, redonne-moi le montant et la condition associée"
+        }
+      ],
+      "wespeaker": [
+        {
+          "audio_ms": 1000.0,
+          "wall_ms": 92.6,
+          "valid": false
+        },
+        {
+          "audio_ms": 3660.0,
+          "wall_ms": 59.4,
+          "valid": true
+        },
+        {
+          "audio_ms": 3660.0,
+          "wall_ms": 61.4,
+          "valid": true
+        },
+        {
+          "audio_ms": 3660.0,
+          "wall_ms": 116.6,
+          "valid": true
+        },
+        {
+          "audio_ms": 4500.0,
+          "wall_ms": 71.1,
+          "valid": true
+        }
+      ],
+      "overlap_detector": [
+        {
+          "audio_ms": 8000.0,
+          "wall_ms": 155.4,
+          "separate_requested": true,
+          "status": "clean",
+          "overlap_ms": 0
+        },
+        {
+          "audio_ms": 4697.5,
+          "wall_ms": 7.9,
+          "separate_requested": false,
+          "status": "clean",
+          "overlap_ms": 0
+        }
+      ]
+    }
+  },
+  "limits": [
+    "Synthetic fixture; no real-human recognition or production Basira performance qualification.",
+    "Native owner identity and personal recall were mocked. No real Basira data was read or written.",
+    "No new real model request after the cache fix: final routing/payload/cache were validated with replayed replies.",
+    "Component processing times exclude audio acquisition, cloud model response and playback; they are not telephone end-to-end latency."
+  ]
+}

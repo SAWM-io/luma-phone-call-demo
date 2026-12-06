@@ -24,3 +24,5 @@ node_modules/
 /verification-voix-locale.json
 /tests_ui/resultat.json
 /.test-*.json
+
+/transcrire_flux

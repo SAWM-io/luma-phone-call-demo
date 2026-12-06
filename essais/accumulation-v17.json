@@ -1,0 +1,196 @@
+{
+  "schema": 1,
+  "purpose": "Progressive call-local accumulation of two simultaneous synthetic voices",
+  "synthetic_audio_only": true,
+  "audio_duration_ms": 5837.375,
+  "configuration": {
+    "detector": "pyannote-segmentation-3.0 ONNX",
+    "separator": "ConvTasNet Libri2Mix sepclean 16k ONNX",
+    "speaker_embedding": "WeSpeaker ResNet34 VoxCeleb LM-CMN",
+    "ready_unique_voiced_ms": 3000,
+    "minimum_independent_coverage_ms": 700,
+    "required_independent_observations": 2,
+    "cosine_match_threshold": 0.7,
+    "separation_margin": 0.06
+  },
+  "windows": [
+    {
+      "start_ms": 0,
+      "end_ms": 2000,
+      "provider_status": "overlap",
+      "detected_overlap_ms": 2000,
+      "provider_wall_ms": 253.04,
+      "provider_compute_ms": 94.37,
+      "two_embeddings_wall_ms": 59.19,
+      "sum_provider_and_embedding_wall_ms": 312.23,
+      "background_status": "collecting",
+      "background_unique_voiced_ms": 1700,
+      "background_independent_observations": 1,
+      "background_reason": "new_coverage",
+      "cross_track_cosine": 0.20612,
+      "track_to_synthetic_reference_cosines": [
+        [
+          0.2587,
+          0.77853
+        ],
+        [
+          0.72738,
+          0.22886
+        ]
+      ],
+      "source_order_reversed": false,
+      "replay_inflated_bank": false
+    },
+    {
+      "start_ms": 0,
+      "end_ms": 4000,
+      "provider_status": "overlap",
+      "detected_overlap_ms": 3740,
+      "provider_wall_ms": 140.57,
+      "provider_compute_ms": 140.13,
+      "two_embeddings_wall_ms": 123.4,
+      "sum_provider_and_embedding_wall_ms": 263.97,
+      "background_status": "ready",
+      "background_unique_voiced_ms": 3420,
+      "background_independent_observations": 2,
+      "background_reason": "new_coverage",
+      "cross_track_cosine": 0.27965,
+      "track_to_synthetic_reference_cosines": [
+        [
+          0.2567,
+          0.85304
+        ],
+        [
+          0.87898,
+          0.27687
+        ]
+      ],
+      "source_order_reversed": true,
+      "replay_inflated_bank": false
+    },
+    {
+      "start_ms": 2000,
+      "end_ms": 5837.375,
+      "provider_status": "overlap",
+      "detected_overlap_ms": 2640,
+      "provider_wall_ms": 126.86,
+      "provider_compute_ms": 126.45,
+      "two_embeddings_wall_ms": 103.72,
+      "sum_provider_and_embedding_wall_ms": 230.58,
+      "background_status": "ready",
+      "background_unique_voiced_ms": 3420,
+      "background_independent_observations": 2,
+      "background_reason": "reference_match_only",
+      "cross_track_cosine": 0.24196,
+      "track_to_synthetic_reference_cosines": [
+        [
+          0.19556,
+          0.71006
+        ],
+        [
+          0.94189,
+          0.28708
+        ]
+      ],
+      "source_order_reversed": true,
+      "replay_inflated_bank": false
+    }
+  ],
+  "assertions": {
+    "stable_anonymous_ids_despite_source_order_permutation": true,
+    "background_ready_at_original_audio_ms": 4000,
+    "background_stays_ready_on_later_phonetic_fragment_without_learning": true,
+    "owner_candidate_created_no_cluster_audio_or_reference": true,
+    "replays_inflated_no_coverage_or_observation_count": true
+  },
+  "limitations": [
+    "One two-voice synthetic fixture; real speakers, noise and reverberation remain to qualify.",
+    "Processing timings exclude audio acquisition, transcription, language-model response, network and playback.",
+    "Readiness is temporary within-call voice continuity and grants no personal-memory authorization."
+  ],
+  "full_api_probe": {
+    "synthetic_audio_only": true,
+    "real_local_models": true,
+    "real_apple_asr": true,
+    "real_deepseek_flash": true,
+    "tts_used": false,
+    "native_call_memory_enabled": false,
+    "source_audio_ms": 5837.375,
+    "preparation_wall_ms": 340.38,
+    "progress": [
+      {
+        "audio_available_ms": 2000.0,
+        "packet_to_progress_wall_ms": 357.92,
+        "ready_count": 0,
+        "unique_voiced_ms": [
+          1700,
+          1720
+        ],
+        "independent_observations": [
+          1,
+          1
+        ]
+      },
+      {
+        "audio_available_ms": 4000.0,
+        "packet_to_progress_wall_ms": 264.32,
+        "ready_count": 2,
+        "unique_voiced_ms": [
+          3420,
+          3660
+        ],
+        "independent_observations": [
+          2,
+          2
+        ]
+      }
+    ],
+    "final_listen_wall_ms": 756.57,
+    "flash_response_wall_ms": 900.26,
+    "stable_ids_through_progress_and_final": true,
+    "call_threads": 2,
+    "quoted_speakers_in_real_flash_prompt": 2,
+    "shared_quotes_in_real_flash_prompt": 2,
+    "private_memory_operations": {
+      "enrollments": 0,
+      "voice_comparisons": 0,
+      "recalls": 0,
+      "writes": 0
+    },
+    "apple_asr": [
+      {
+        "duration_ms": 5837.375,
+        "wall_ms": 327.95,
+        "nonempty": true
+      },
+      {
+        "duration_ms": 5837.375,
+        "wall_ms": 331.22,
+        "nonempty": true
+      }
+    ],
+    "flash_model": "deepseek-flash",
+    "flash_reply": "J’ai bien noté deux demandes en parallèle : l’une sur le calendrier, l’autre sur la date de renouvellement du contrat et la préparation de la réunion. Je n’ai pas accès ici aux dates de votre contrat ; pouvez-vous me préciser laquelle des deux demandes vous voulez traiter d’abord ?",
+    "synthetic_transcripts": [
+      {
+        "text": "Je prends la parole en même temps pour présenter une autre proposition et discuter du calendrier.",
+        "source": "separated_audio",
+        "verified": false
+      },
+      {
+        "text": "Bonjour, je voudrais vérifier la date de renouvellement de notre contrat et préparer la prochaine réunion",
+        "source": "separated_audio",
+        "verified": false
+      }
+    ],
+    "limits": [
+      "One synthetic fixture; no real-human microphone validation.",
+      "Timings exclude TTS and realtime audio acquisition.",
+      "Partial streaming transcription was stubbed; final Apple transcription and non-streaming Flash completion were real."
+    ],
+    "transport": "isolated in-process ASGI API requests and WebSocket; no live public deployment",
+    "attempts": 2,
+    "actual_flash_completion_calls": 1,
+    "first_attempt_limitation": "The first attempt returned no final separated transcripts and stopped before Flash. Its Apple ASR failure cause was not captured; the second attempt passed."
+  }
+}

@@ -33,6 +33,13 @@ button, summary { cursor: pointer; }
 a, button, input, summary { touch-action: manipulation; }
 :focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
 button:disabled { cursor: default; }
+.call-language { display:flex;align-items:center;justify-content:space-between;gap:12px;margin:18px 0;font-size:.8rem;color:var(--copy); }
+.call-language select { max-width:65%;padding:8px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--paper);color:var(--ink);font:inherit; }
+.call-language select:disabled { opacity:.6; }
+#call-dossiers { display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:1rem; }
+#call-dossiers section { padding:1rem;border:1px solid var(--rule);border-radius:8px; }
+#call-dossiers h4 { font-size:.8rem;margin:0 0 .7rem; }
+#call-dossiers ul { padding-left:1rem;margin:0;font-size:.78rem;line-height:1.65;color:var(--copy); }
 a { color: inherit; text-decoration: none; }
 .skip-link { position: fixed; z-index: 10; inset: 8px auto auto 10px; background: #fff; color: #000; padding: 12px; transform: translateY(-180%); }
 .skip-link:focus { transform: none; }
@@ -145,3 +152,20 @@ body[data-state]:not([data-state="idle"], [data-state="unavailable"]) .hero .int
   .hero::before { background-position: 96% center; }
   body[data-state]:not([data-state="idle"], [data-state="unavailable"]) .hero::before { height: 100%; }
 }
+
+/* Live engineering console in the existing SAWM typography and monochrome palette. */
+.partial{min-height:1.6em;color:#737373;font-style:italic;font-size:.95rem;margin:0 0 1rem}.partial:empty{display:none}
+.supervision{margin:0 auto 5rem;padding:1.8rem;max-width:1180px;box-sizing:border-box}.supervisor-intro{font-size:.82rem;color:#666;line-height:1.6}
+.telemetry{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:#e6e6e6;border:1px solid #e6e6e6;margin:1.5rem 0}.telemetry>div{background:white;padding:1.1rem}.telemetry dt{font-size:.76rem;color:#666;line-height:1.5}.telemetry dd{font:500 .84rem 'JetBrains Mono',monospace;margin:.65rem 0 0;color:#111;line-height:1.6}
+.events{list-style:none;padding:0;max-height:300px;overflow:auto;margin:0;border-top:1px solid #e8e8e8}.events li{display:grid;grid-template-columns:85px 160px 1fr;gap:12px;padding:.7rem 0;border-bottom:1px solid #eee;font-size:.77rem;line-height:1.5}.events time{font-family:monospace;color:#777}.events span{overflow-wrap:anywhere;color:#555}.events strong{font-weight:500}
+@media(max-width:700px){.supervision{margin:0 1rem 3rem;padding:1rem}.telemetry{grid-template-columns:1fr}.events li{grid-template-columns:65px 1fr}.events span{grid-column:2}.supervision .panel-head{flex-wrap:wrap;gap:.7rem}}
+
+.events details{grid-column:2/-1;color:#555}.events details p{line-height:1.6}.events details a{color:inherit;text-decoration:underline}
+
+#voice-progress{list-style:none;padding:0;display:grid;gap:.65rem;margin:1rem 0}#voice-progress[hidden]{display:none}#voice-progress li{display:grid;grid-template-columns:1fr 90px;gap:.8rem;align-items:center;font-size:.75rem;color:var(--copy)}#voice-progress progress{width:90px;accent-color:var(--ink)}
+.call-threads{border-block:1px solid var(--rule);padding:1rem 0;margin-bottom:1.5rem}.call-threads summary{cursor:pointer;font-size:.85rem}.call-threads>p{font-size:.76rem;color:var(--muted);line-height:1.7}#call-threads{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:1rem}#call-threads section{padding:1rem;border:1px solid var(--rule);border-radius:8px}#call-threads h4{font-size:.8rem;margin:0 0 .7rem}#call-threads ul{padding-left:1rem;margin:0;font-size:.78rem;line-height:1.65;color:var(--copy)}#call-threads li+li{margin-top:.5rem}
+
+.supervisor-intro{color:var(--muted)}.telemetry{background:var(--rule);border-color:var(--rule)}.telemetry>div{background:#111}.telemetry dt{color:var(--muted)}.telemetry dd{color:var(--ink)}.events{border-color:var(--rule)}.events li{border-color:#292929}.events span,.events details{color:var(--copy)}.events time{color:var(--muted)}
+
+.speaker-scopes{padding:1rem 0 1.4rem}.speaker-scopes p{font-size:.75rem;color:var(--muted)}.speaker-scopes ul{display:flex;flex-wrap:wrap;gap:.6rem;list-style:none;padding:0}.speaker-scopes li{border:1px solid var(--rule);padding:.6rem .8rem;font-size:.78rem;color:var(--copy);border-radius:4px}
+.speaker-scopes progress{display:block;width:100%;height:.4rem;margin-top:.5rem;accent-color:#c3ff5e}

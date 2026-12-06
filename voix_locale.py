@@ -10,8 +10,9 @@ import subprocess
 import sys
 import tempfile
 
-SCRIPT = Path(__file__).resolve()
-PROJECT = Path(os.getenv("SAWM_PROJECT_ROOT") or SCRIPT.parent).expanduser().resolve()
+_source = Path(__file__).resolve()
+_default_project = _source.parents[2] if (_source.parents[2]/'output/prototype-voix-20261126').is_dir() else _source.parent
+PROJECT = Path(os.getenv('SAWM_PROJECT_ROOT') or _default_project).expanduser().resolve()
 PROTO = PROJECT / "output/prototype-voix-20261126"
 PYTHON = PROTO / "env/bin/python"
 MODEL = PROTO / "modeles/wespeaker_en_voxceleb_resnet34_LM.cmn.onnx"
@@ -21,6 +22,7 @@ DIMENSION = 256
 FORMAT = struct.Struct("<256d")
 HEADER = b"SAWM-WESPEAKER-1\x00" + bytes.fromhex(MODEL_SHA256)
 MIN_BYTES, MAX_BYTES = 3 * 32_000, 30 * 32_000
+SCRIPT = Path(__file__).resolve()
 
 class SignalInsuffisant(ValueError):
     pass

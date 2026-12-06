@@ -16,6 +16,27 @@ URL = f"http://127.0.0.1:{PORT}"
 STATE = Path.home() / "Library/Application Support/SAWM/Appel local"
 
 
+def service_environment():
+    env=os.environ.copy()
+    path=Path.home()/'.config/sawm/luma-overlap.json'
+    if path.is_file():
+        try:
+            config=json.loads(path.read_text())
+            if not isinstance(config,dict) or type(config.get('enabled')) is not bool:raise ValueError()
+            env['LUMA_OVERLAP_ENABLED']='1' if config['enabled'] else '0'
+            if 'call_memory' in config:
+                if type(config['call_memory']) is not bool:raise ValueError()
+                env['LUMA_CALL_MEMORY_ENABLED']='1' if config['call_memory'] else '0'
+            for key,variable in (('model_dir','LUMA_OVERLAP_DIR'),('python','LUMA_OVERLAP_PYTHON'),('runtime','LUMA_OVERLAP_RUNTIME')):
+                value=config.get(key)
+                if value is not None:
+                    if not isinstance(value,str) or not Path(value).expanduser().is_absolute():raise ValueError()
+                    env[variable]=str(Path(value).expanduser())
+        except (OSError,ValueError,TypeError):
+            raise SystemExit('Configuration locale des voix simultanées invalide.') from None
+    return env
+
+
 def version():
     try:
         with urlopen(URL + "/api/ligne",timeout=.6) as response:
@@ -47,20 +68,21 @@ def retire_ancienne_version():
 
 
 def start():
+    environment=service_environment()
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (STATE / "lancement.lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        if version() in (1,2,3,4,5):
+        if version() in range(1,23):
             retire_ancienne_version()
-        if version()!=6:
+        if version()!=23:
             log = STATE / "service.log"
             fd = os.open(log, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
             with os.fdopen(fd,"ab") as out:
                 child = subprocess.Popen([sys.executable, "-m", "uvicorn","serveur:create_app","--factory",
                     "--host","127.0.0.1","--port",str(PORT),"--no-access-log","--log-level","warning"],
-                    stdin=subprocess.DEVNULL, stdout=out, stderr=out, cwd=HERE, start_new_session=True)
+                    stdin=subprocess.DEVNULL, stdout=out, stderr=out, cwd=HERE, start_new_session=True,env=environment)
             for _ in range(80):
-                if version()==6:
+                if version()==23:
                     break
                 if child.poll() is not None:
                     raise SystemExit(f"Impossible d’ouvrir la ligne. Voir {log}")
@@ -69,7 +91,7 @@ def start():
                 raise SystemExit(f"La ligne tarde à répondre. Voir {log}")
     if "--sans-fenetre" not in sys.argv:
         chrome = Path("/Applications/Google Chrome.app")
-        cmd = ["/usr/bin/open", "-a", str(chrome), URL+"/?v=6"] if chrome.exists() else ["/usr/bin/open",URL+"/?v=6"]
+        cmd = ["/usr/bin/open", "-a", str(chrome), URL+"/?v=23"] if chrome.exists() else ["/usr/bin/open",URL+"/?v=23"]
         subprocess.run(cmd, check=True)
     print(URL, flush=True)
 

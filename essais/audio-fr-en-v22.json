@@ -1,0 +1,29 @@
+{
+  "local_only": true,
+  "models_downloaded": false,
+  "languages": [
+    {
+      "locale": "en-US",
+      "file_ms": 492.0,
+      "stream_ms": 467.3,
+      "partial_before_end": true,
+      "file_text": "Hello, I would like to check the renewal date of our contract and prepare the next meeting",
+      "stream_text": "Hello, I would like to check the renewal date of our contract and prepare the next meeting"
+    },
+    {
+      "locale": "fr-FR",
+      "file_ms": 300.3,
+      "stream_ms": 344.9,
+      "partial_before_end": true,
+      "file_text": "Bonjour, je voudrais vérifier la date de renouvellement de notre contrat et préparer la prochaine réunion",
+      "stream_text": "Bonjour, je voudrais vérifier la date de renouvellement de notre contrat et préparer la prochaine réunion"
+    }
+  ],
+  "synthetic_audio_only": true,
+  "physical_microphone_used": false,
+  "provider_api_requests": 0,
+  "personal_memory_operations": 0,
+  "component_processing_only": true,
+  "transcriber_sha256": "6de40e563ecda041824965a6cbf315a006922098ccc271527989161656b908e5",
+  "stream_helper_sha256": "119a547a337031c3bed45091c6277ec4c1055cea7694548de6a67bdca2908c0d"
+}

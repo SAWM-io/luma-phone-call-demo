@@ -15,7 +15,7 @@
     <div class="mast-inner">
       <a class="marque" href="#accueil" aria-label="SAWM, accueil de la démonstration">SAWM</a>
       <nav aria-label="Dans cette démonstration">
-        <a href="#appel">Appel</a><a href="#conversation">Conversation</a>
+        <a href="#appel">Appel</a><a href="#conversation">Conversation</a><a href="#supervision">Supervision</a>
       </nav>
       <div class="system" id="system" role="status">
         <span class="status-dot" aria-hidden="true"></span><span id="system-label">Vérification</span>
@@ -28,7 +28,7 @@
         <div class="hero-copy">
           <p class="eyebrow">Basira · Démonstration vocale</p>
           <h1 id="title">La ligne Luma.</h1>
-          <p class="intro">Parlez de la lampe Luma avec son assistante IA. Coupez la ligne, puis décrochez pour reprendre la conversation là où vous l’avez laissée.</p>
+          <p class="intro">Discutez avec Luma, posez une question ou explorez une idée. Coupez la ligne, puis décrochez pour reprendre la conversation là où vous l’avez laissée.</p>
         </div>
       </div>
     </header>
@@ -49,6 +49,9 @@
           <span id="call-state">Ligne au repos</span>
         </div>
         <p id="guide" role="status" aria-live="polite">Vérification des services…</p>
+        <label class="call-language" for="call-language">Langue de l’appel
+          <select id="call-language"><option value="auto">Français ou langue du rappel</option><option value="fr">Français</option><option value="en">English</option></select>
+        </label>
         <div id="meter" role="img" aria-label="Niveau du microphone" hidden><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
         <label id="consent-row" hidden>
           <input id="consent" type="checkbox">
@@ -73,13 +76,16 @@
             <h2 id="journal-title">Conversation</h2><span class="mono" id="count"></span>
           </div>
           <p id="empty"><span class="message-icon" aria-hidden="true"></span>Les paroles échangées apparaîtront ici.</p>
+          <p id="partial" class="partial" aria-live="off"></p>
+          <p id="overlap-status" class="partial" role="status" hidden></p>
           <ol id="transcript" aria-label="Transcription de cet appel" aria-live="polite" aria-relevant="additions"></ol>
         </section>
         <details class="settings">
           <summary>Services et empreinte vocale</summary>
           <dl>
-            <div><dt>Ligne locale appelée</dt><dd>Poste 01</dd></div>
+            <div><dt>Ligne locale appelée</dt><dd>Poste 01 · Contact de démonstration</dd></div>
             <div><dt>Modèle conversationnel</dt><dd id="model">Vérification…</dd></div>
+            <div><dt>Voix en direct</dt><dd id="tts">Vérification…</dd></div>
             <div><dt>Mémoire Basira</dt><dd id="memory">Vérification…</dd></div>
             <div><dt>Dernier rappel mémoire</dt><dd id="last-recall">Aucun</dd></div>
             <div><dt>Empreinte vocale</dt><dd id="identity">Vérification…</dd></div>
@@ -91,6 +97,32 @@
         </details>
       </div>
     </div>
+    <section class="frame supervision panel" id="supervision" aria-labelledby="supervision-title">
+      <div class="panel-head"><h2 id="supervision-title">Dans les coulisses de l’appel</h2><span id="supervisor-state" class="mono">Ligne au repos</span></div>
+      <p class="supervisor-intro">Mesures observées sur ce Mac · P50 / P95 / P99. Le premier son correspond à la réponse, hors hésitations.</p>
+      <dl class="telemetry">
+        <div><dt>Fin de parole → première réponse audible</dt><dd id="metric-first">Aucune mesure</dd></div>
+        <div><dt>Interruption détectée → arrêt audio*</dt><dd id="metric-stop">Aucune mesure</dd></div>
+        <div><dt>Lecture Basira</dt><dd id="metric-recall">Aucune mesure</dd></div>
+        <div><dt>Attente de la mémoire / travail en arrière-plan</dt><dd id="metric-memory-wait">Aucune mesure</dd></div>
+        <div><dt>Première phrase utilisable du modèle</dt><dd id="metric-sentence">Aucune mesure</dd></div>
+        <div><dt>Fil commun de cet appel</dt><dd id="metric-context">Aucune parole partagée</dd></div>
+        <div><dt>Écoute adaptative</dt><dd id="metric-listening-mode">À confirmer</dd></div>
+        <div><dt>Voix simultanées · expérimental</dt><dd id="metric-overlap">Module désactivé</dd></div>
+        <div><dt>Tokens réellement retournés</dt><dd id="metric-tokens">0</dd></div>
+        <div><dt>Journal personnel · écritures durables</dt><dd id="metric-writes">Aucune</dd></div>
+        <div><dt>Échanges partagés · écritures Basira</dt><dd id="metric-shared-writes">Vérification…</dd></div>
+      </dl>
+      <p class="supervisor-intro">* Inclut la confirmation de parole du VAD navigateur. La reconnaissance vocale reste probabiliste ; le numéro et le nom déclaré ne prouvent pas l’identité.</p>
+      <div class="speaker-scopes"><p class="mono">Interlocuteurs et périmètres</p><ul id="speaker-worlds"><li>Aucun interlocuteur actif.</li></ul></div>
+      <details class="call-threads"><summary>Fils de la conversation et mémoire partagée</summary><p id="shared-memory-state" role="status">Aucun appel actif.</p><p class="supervisor-intro">Ce journal retient les paroles transcrites et les phrases de Luma signalées comme lues. Une réponse annulée avant lecture n’est pas un échange entendu. L’audio brut n’est pas archivé dans ce journal.</p><div id="call-threads"></div></details>
+      <details class="call-threads"><summary>Sujet suivi dans cet appel</summary><p id="dossier-state" role="status">Aucun sujet actif.</p><div id="call-dossiers"></div></details>
+      <div class="speaker-scopes"><p class="mono">Comparaison des voix en direct</p><p id="voice-match-state" role="status">Aucune parole à comparer.</p><ul id="voice-matches"></ul><p class="supervisor-intro">Indice de ressemblance = similarité cosinus × 100. Ce pourcentage n’est pas une probabilité d’identité. Les analyses en cours restent provisoires ; une ressemblance ambiguë n’ouvre aucun dossier privé.</p></div>
+      <ol id="events" class="events" aria-label="Événements réels du moteur vocal"></ol>
+      <div class="panel-head"><h3>Chronologie des traitements</h3><a id="trace-download" class="text-btn" hidden>Télécharger les logs de cet appel</a></div>
+      <p class="supervisor-intro">Détection, contexte, rappel et génération restent visibles entre les changements de voix. Les logs contiennent des durées et des états ; aucune parole, souvenir, clé ou donnée audio.</p>
+      <ol id="call-trace" class="events" aria-label="Logs techniques de cet appel"></ol>
+    </section>
   </main>
 </body>
 </html>

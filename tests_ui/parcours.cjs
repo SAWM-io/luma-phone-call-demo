@@ -71,7 +71,7 @@ async function testPickup(browser){
     }
     let out={ok:true};const b=route.request().method()==='POST'?route.request().postDataJSON():null;
     if(file==='api/status')out={can_start:true,enrolled:true,needs_consent:false,modele:{ok:true},memoire:{ok:true}};
-    if(file==='api/start')out={call_id:'t'+(++id),needs_consent:false,enrolled:true,reprise,contact_name:'Nom privé'};
+    if(file==='api/start')out={call_id:'t'+(++id),needs_consent:false,enrolled:true,reprise,language:b.language||'fr',contact_name:'Nom privé'};
     if(file==='api/answer'){calls.push(b.call_id);if(fail)return route.fulfill({status:503,json:{detail:'Essai temporaire'}});out={ok:true,reprise,say:reprise?'':'Bonjour, je suis Luma.'};}
     if(file==='api/say'){spoken.push(b.text);return route.fulfill({body:voiceWav(.22),contentType:'audio/wav'});}
     return route.fulfill({json:out});
@@ -99,10 +99,16 @@ async function testPickup(browser){
     await click('audio-action');await page.waitForFunction(()=>window.probe.starts===3);await state('listening');assert.equal(calls.length,3);await end();
     fail=true;await start();await click('main-action');await page.waitForFunction(()=>document.body.dataset.state==='ringing'&&document.getElementById('guide').textContent.includes('Essai temporaire'));
     assert.ok(await page.evaluate(()=>window.eval('ringTimer')!==null));fail=false;await click('main-action');await state('listening');
-    assert.equal(calls.length,5);assert.equal(new Set(calls).size,4);await end();assert.deepEqual(errors,[]);
+    assert.equal(calls.length,5);assert.equal(new Set(calls).size,4);await end();
+    await page.locator('#call-language').selectOption('en');reprise=true;
+    const englishStarts=await page.evaluate(()=>window.probe.starts);
+    await start();await click('main-action');await state('listening');
+    await page.waitForFunction(before=>window.probe.starts>before,englishStarts);
+    assert.equal(spoken.at(-1),'Hello?');assert.equal(await page.evaluate(()=>window.eval('callLanguage')),'en');
+    assert.equal(await page.locator('#call-language').isDisabled(),true);await end();assert.deepEqual(errors,[]);
     return {salut_audible_micro_refuse:true,reessai_micro_sans_second_decrochage:true,rappel_neutre_si_micro_bloque:true,
       demande_indefinie_un_seul_prompt:true,permission_tardive_apres_fin_piste_arretee:true,sortie_suspendue_reactivee_sur_geste:true,
-      vrai_echec_serveur_relance_sonnerie:true};
+      vrai_echec_serveur_relance_sonnerie:true,selection_anglaise_avant_decrochage:true};
   }finally{await page.close();}
 }
 
@@ -121,13 +127,13 @@ async function main(){
       window.tracksRequested=0;window.fixtureStops=[];window.fixtureStarts=[];window.fixtureEnds=[];window.fixtureStoppedBuffers=[];
       const originalFetch=window.fetch;
       window.fetch=async(...args)=>{
-        if(args[0]==='/api/dialogue'){
+        if(args[0]==='/api/dialogue/stream'){
           window.fixtureAsked=performance.now();
           if(window.audioEnd!=null)window.fixtureEnds.push((window.eval('audioCtx').currentTime-window.audioEnd)*1000);
         }
         if(args[0]==='/api/answer')window.clickedAnswer=performance.now();
         const response=await originalFetch(...args);
-        if(args[0]==='/api/dialogue')window.fixtureReply=performance.now();
+        if(args[0]==='/api/dialogue/stream')window.fixtureReply=performance.now();
         return response;
       };
       const play=AudioBufferSourceNode.prototype.start;
@@ -201,7 +207,7 @@ async function main(){
       else if(p==='/api/start'){stored=0;out={call_id:'appel-'+(++num),enrolled,migration,needs_consent:migration||!enrolled,reprise:callback||migration};}
       else if(p==='/api/answer'){events.push({answer:b.consent});out={ok:true,reprise:callback,ton:'souriant',say:callback?'':'Bonjour, je suis Luma. Où aimerez-vous utiliser cette lampe ?'};}
       else if(p==='/api/say'){
-        assert.deepEqual(Object.keys(b).sort(),['text','ton']);styles.push(b.ton);spoken.push(b.text);
+        assert.ok(typeof b.text==='string'&&typeof b.ton==='string');styles.push(b.ton);spoken.push(b.text);
         if(b.text===echoLine)return route.fulfill({body:kokoro,contentType:'audio/wav'});
         const lengths={'Voyons…':2.523,'Hmm…':2.714,'Attendez…':1.937,[firstSentence]:1.234,[remainingSentences]:.923,[longAnswer]:2.157};
         const seconds=lengths[b.text]||(/longue/.test(b.text)?2.8:/Bonjour/.test(b.text)?1.15:.45);
@@ -211,7 +217,7 @@ async function main(){
         if(b.text==='Attendez…'&&delayWait){delayWait=false;await pause(1650);}
         try{return await route.fulfill({body:voiceWav(seconds),contentType:'audio/wav'});}
         catch(e){if(!req.failure()&&!String(e).includes('Target page'))throw e;return;}
-      }else if(p==='/api/dialogue'){
+      }else if(p==='/api/dialogue/stream'){
         assert.ok(b.turn_id&&b.call_id&&typeof b.interruption==='boolean');assert.deepEqual(Object.keys(b).sort(),['audio','call_id','interruption','turn_id']);
         const m=metrics(b.audio);assert.ok(m.voiced>=.12,'clip sans voix '+JSON.stringify({appel:num,tour:turns.length+1,mesures:m,derniere:spoken.at(-1)}));stored+=m.voiced;turns.push({...m,id:b.turn_id,over:b.interruption,call:num});
         progressTurn=b.turn_id;
@@ -232,11 +238,14 @@ async function main(){
             ton:guest?'curieux':undefined,identity:owner?'owner':guest&&stored>=3?'guest':'pending',enrolled_now:fresh,recall_ms:owner?33:null};
         }
         if(nextReply){out.say=nextReply;out.ton='empathique';nextReply='';}if(timing)out.say='';
-      }else if(p==='/api/interrupt'){assert.ok(b.turn_id);interrupts.push(b.turn_id);phase='repos';attente=null;}
+      }else if(p==='/api/interrupt'){assert.ok(b.turn_id);if(phase!=='repos')interrupts.push(b.turn_id);phase='repos';attente=null;}
       else if(p==='/api/progress')out={phase,attente,turn_id:progressTurn};
       else if(p==='/api/hangup'){callback=b.callback;events.push({callback});}
       else if(p==='/api/forget'){enrolled=false;migration=false;}
+      else if(p==='/api/supervision')out={events:[],metrics:{}};
+      else if(p==='/api/metrics')out={ok:true};
       else throw new Error('Route inattendue '+p);
+      if(p==='/api/dialogue/stream')return route.fulfill({body:'data: '+JSON.stringify({type:'result',...out})+'\n\n',contentType:'text/event-stream'});
       try{return await route.fulfill({json:out});}catch(e){if(!req.failure()&&!String(e).includes('Target page'))throw e;}
     });
     const click=s=>page.locator(s).click(),state=s=>page.waitForFunction(x=>document.body.dataset.state===x,s,{timeout:8000});
@@ -314,10 +323,10 @@ async function main(){
     result.coupure_phrase_attente_ms=Math.round(fillerCut);result.annulation_ciblee=true;result.reponse_tardive_ecartee=true;
     assert.equal(await page.locator('#last-recall').textContent(),'33 ms');guest=true;
     await voice(.4);await until(()=>turns.length===6,'changement de correspondant dans le même appel');await state('listening');
-    assert.equal(await page.locator('#call-identity').innerText(),'Interlocuteur invité · identité du titulaire non confirmée.');result.indicateur_identite_par_appel=true;
+    assert.equal(await page.locator('#call-identity').innerText(),'Autre voix · contexte séparé de cet appel.');result.indicateur_identite_par_appel=true;
     const guestText=await page.locator('#transcript').innerText();
-    assert.ok(guestText.includes('Que recherchez-vous')&&!guestText.includes('bureau')&&!guestText.includes('enregistré'));
-    assert.equal(await page.locator('#last-recall').textContent(),'Aucun');result.owner_vers_guest_ecran_et_delai_effaces=true;
+    assert.ok(guestText.includes('Que recherchez-vous')&&guestText.includes('bureau')&&guestText.includes('enregistré'));
+    assert.equal(await page.locator('#last-recall').textContent(),'Aucun');result.fil_partage_conserve_au_changement_de_voix=true;
     await click('#cut');await state('callback');await state('ringing');assert.equal(await page.locator('#consent-row').isVisible(),false);
     await click('#main-action');await state('listening');await voice(.24);await until(()=>turns.length===7,'allô immédiat');await state('listening');
     const journal=await page.locator('#transcript').innerText();assert.ok(journal.includes('Que recherchez-vous')&&!journal.includes('bureau')&&!journal.includes('enregistré'));
@@ -411,8 +420,8 @@ async function main(){
     result.reponse_silencieuse_conservee_apres_bruit=true;
 
     await click('#cut');await state('callback');await click('#end');await state('idle');await pause(4100);assert.equal(num,3);
-    await page.locator('summary').click();await click('#forget');await click('#forget');await until(()=>!enrolled,'purge');result.fin_definitive=true;result.purge_confirmee=true;
-    migration=true;await page.reload();await state('idle');await page.locator('summary').click();
+    await page.getByText('Services et empreinte vocale',{exact:true}).click();await click('#forget');await click('#forget');await until(()=>!enrolled,'purge');result.fin_definitive=true;result.purge_confirmee=true;
+    migration=true;await page.reload();await state('idle');await page.getByText('Services et empreinte vocale',{exact:true}).click();
     assert.equal(await page.locator('#identity').innerText(),'Sur ce Mac · transfert à confirmer');
     assert.equal(await page.locator('#forget').innerText(),'Supprimer mon empreinte de ce Mac');
     await click('#main-action');await state('ringing');assert.ok(await page.locator('#main-action').isDisabled());

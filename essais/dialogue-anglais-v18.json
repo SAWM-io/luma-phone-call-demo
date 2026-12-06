@@ -1,0 +1,12 @@
+{
+  "synthetic_only": true,
+  "real_deepseek": true,
+  "owner_history_used": false,
+  "shared_quotes": 1,
+  "call_language": "en",
+  "reply": "Of course, we can continue in English. The proposal in this call was Tuesday at ten in the morning.",
+  "elapsed_ms": 713,
+  "recalled_synthetic_day_and_time": true,
+  "tts_used": false,
+  "asr_used": false
+}
